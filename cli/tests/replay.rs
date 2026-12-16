@@ -173,6 +173,90 @@ fn replay_host_replays_the_thermostat_fixture() {
     assert!(out.contains("heat: trace true, logic false"), "{out}");
 }
 
+/// A heater module with one more `State` field than the trace has: a count
+/// of steps that no output reads.
+fn with_ticks(heater: &str) -> String {
+    heater
+        .replace(
+            "type State = { mode: Mode, temp: int }",
+            "type State = { mode: Mode, temp: int, ticks: int }",
+        )
+        .replace(
+            "pure val init: State = { mode: Off, temp: 20 }",
+            "pure val init: State = { mode: Off, temp: 20, ticks: 0 }",
+        )
+        .replace(
+            "{ state: { mode: mode, temp: temp }",
+            "{ state: { mode: mode, temp: temp, ticks: s.ticks + 1 }",
+        )
+}
+
+/// A v1 trace on a v2 spec whose node `State` has a field more. Replay finds
+/// the node state in the variable the spec declares as `H::State`, compares
+/// the fields the trace has and says which one it cannot compare. The
+/// verdicts stay: v1 logic with the new field still follows the
+/// counterexample (FAIL), v2 logic with it still leaves it (PASS).
+#[test]
+fn replay_host_compares_the_fields_a_trace_of_an_older_state_has() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    let project = tempfile::tempdir().unwrap();
+    copy_dir(Path::new(FIXTURE), project.path());
+    let out = slop(
+        project.path(),
+        &quint,
+        &["trace", "--spec", "quint/thermostat/system_v1.qnt"],
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let trace = project
+        .path()
+        .join("quint/traces/thermostat/system_v1.itf.json");
+    let dir = project.path().join("quint/thermostat");
+    let v1 = fs::read_to_string(dir.join("heater_v1.qnt")).unwrap();
+    fs::write(dir.join("heater_v1t.qnt"), with_ticks(&v1)).unwrap();
+    let system = fs::read_to_string(dir.join("system_v1.qnt")).unwrap();
+    fs::write(
+        dir.join("system_v1t.qnt"),
+        system.replace("./heater_v1\"", "./heater_v1t\""),
+    )
+    .unwrap();
+    let v2 = fs::read_to_string(dir.join("heater_v2.qnt")).unwrap();
+    fs::write(dir.join("heater_v2.qnt"), with_ticks(&v2)).unwrap();
+    let not_compared = "not compared: state field ticks is not in the trace variable `heater`";
+
+    let v1 = replay(
+        project.path(),
+        &quint,
+        &trace,
+        "heater",
+        "quint/thermostat/system_v1t.qnt",
+    );
+    let out = text(&v1);
+    assert_eq!(v1.status.code(), Some(1), "{out}");
+    assert!(out.contains("the logic reproduces the violation"), "{out}");
+    assert!(out.contains(not_compared), "{out}");
+
+    let v2 = replay(
+        project.path(),
+        &quint,
+        &trace,
+        "heater",
+        "quint/thermostat/system_v2.qnt",
+    );
+    let out = text(&v2);
+    assert!(v2.status.success(), "{out}");
+    assert!(
+        out.contains("step 4 (tick, now_ms 3000): the logic differs"),
+        "{out}"
+    );
+    assert!(out.contains("mode: trace Heating, logic Fault"), "{out}");
+    assert!(out.contains(not_compared), "{out}");
+}
+
 #[test]
 fn replay_host_rejects_bad_input_with_clear_errors() {
     let Some(quint) = require_quint() else {

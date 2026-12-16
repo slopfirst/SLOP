@@ -51,6 +51,9 @@ type State = Map<String, Value>;
 pub struct Binding {
     /// The system variable that holds the node state.
     pub state_var: String,
+    /// State fields that the trace variable lacks: a trace of an older spec,
+    /// whose `State` had fewer fields. Replay does not compare them.
+    pub missing: Vec<String>,
     /// Output fields that the system stores, with their variable.
     pub outputs: Vec<(String, String)>,
     /// Output fields with no variable in the trace. Replay does not compare them.
@@ -113,14 +116,21 @@ pub fn for_node(
     if !project.manifest.nodes.iter().any(|n| n.name == node) {
         bail!("no node `{node}` in slop.toml");
     }
-    let state_var = state_var(trace, node, state)?;
-    let scan = SystemIr::load(quint, spec)?.scan(node);
+    let ir = SystemIr::load(quint, spec)?;
+    let (state_var, missing) = state_var(trace, node, state, &ir.state_vars(node))?;
+    let scan = ir.scan(node);
     let vars: BTreeSet<String> = trace.states[0]
         .keys()
         .filter(|name| !name.starts_with("mbt::"))
         .cloned()
         .collect();
-    let feed = feed(node, input, state, &scan, &vars);
+    // Only the fields the trace holds can feed an input.
+    let present: Vec<Leaf> = state
+        .iter()
+        .filter(|leaf| !missing.contains(&leaf.path))
+        .cloned()
+        .collect();
+    let feed = feed(node, input, &present, &scan, &vars);
     // Only the actions the trace takes matter: a wrapper such as
     // `step = any { ... }` also calls `step`, but never shows in a trace.
     let taken: BTreeSet<&str> = (1..trace.states.len()).map(|k| trace.action(k)).collect();
@@ -150,6 +160,7 @@ pub fn for_node(
     let (outputs, unmatched) = output_vars(output, trace)?;
     Ok(Binding {
         state_var,
+        missing,
         outputs,
         unmatched,
         unknown,
@@ -347,9 +358,17 @@ fn same_kind(a: &LeafType, b: &LeafType) -> bool {
     )
 }
 
-/// The trace variable that holds the node state: the record whose fields match
-/// the node's `State` in every state.
-fn state_var(trace: &Trace, node: &str, leaves: &[Leaf]) -> Result<String> {
+/// The trace variable that holds the node state, and the `State` fields it
+/// lacks. First the record that has every field of the node's `State` in
+/// every state. Else, for a trace of an older spec whose `State` had fewer
+/// fields, the one variable that the system spec declares as the node's
+/// `State`, if every field it has of that `State` has the same type.
+fn state_var(
+    trace: &Trace,
+    node: &str,
+    leaves: &[Leaf],
+    declared: &BTreeSet<String>,
+) -> Result<(String, Vec<String>)> {
     let mut candidates = Vec::new();
     for name in trace.states[0].keys() {
         if trace.states.iter().all(|state| {
@@ -361,9 +380,21 @@ fn state_var(trace: &Trace, node: &str, leaves: &[Leaf]) -> Result<String> {
         }
     }
     if candidates.is_empty() {
+        let older: Vec<(&String, Vec<String>)> = declared
+            .iter()
+            .filter_map(|name| Some((name, lacks(trace, name, leaves)?)))
+            .collect();
+        if let [(name, missing)] = older.as_slice() {
+            return Ok(((*name).clone(), missing.clone()));
+        }
+        let fields: Vec<&str> = leaves.iter().map(|leaf| leaf.path.as_str()).collect();
         bail!(
-            "the trace has no variable with the state of node `{node}` ({} fields)",
-            leaves.len()
+            "the trace has no variable with the state of node `{node}` ({} fields: {}). \
+             Replay looks for a record with all of these fields, or, for a trace of an \
+             older spec, for the one variable that the system spec declares as the node's \
+             `State` and that has some of these fields with the same types",
+            leaves.len(),
+            fields.join(", ")
         );
     }
     // Prefer a variable named after the node (`tank_node` for `tank`). Take
@@ -391,7 +422,34 @@ fn state_var(trace: &Trace, node: &str, leaves: &[Leaf]) -> Result<String> {
             );
         }
     };
-    Ok(pick)
+    Ok((pick, Vec::new()))
+}
+
+/// The `State` fields that variable `name` lacks in every state of the
+/// trace, when it has at least one and every one it has fits.
+fn lacks(trace: &Trace, name: &str, leaves: &[Leaf]) -> Option<Vec<String>> {
+    let mut lacks = None;
+    for state in &trace.states {
+        let value = state.get(name)?;
+        let mut missing = Vec::new();
+        for leaf in leaves {
+            let mut field = Some(value);
+            for part in leaf.path.split('.') {
+                field = field.and_then(|v| v.get(part));
+            }
+            match field {
+                None => missing.push(leaf.path.clone()),
+                Some(_) => {
+                    fit(value, &leaf.path, &leaf.kind).ok()?;
+                }
+            }
+        }
+        if missing.len() == leaves.len() || lacks.as_ref().is_some_and(|m| *m != missing) {
+            return None;
+        }
+        lacks = Some(missing);
+    }
+    lacks
 }
 
 /// `tank_node`, `tank_state` and `tank` all name node `tank`.
@@ -635,6 +693,9 @@ struct SystemIr {
     /// (module, name) of every `var` declaration, so a module `var` is never
     /// shadowed by a wildcard-imported `pure val`.
     vars: BTreeSet<(String, String)>,
+    /// (module, name, type) of every `var` declared with a named type, such
+    /// as `H::State`.
+    var_types: Vec<(String, String, String)>,
     /// (module, name, expression) of every action.
     actions: Vec<(String, String, Value)>,
 }
@@ -700,6 +761,7 @@ impl SystemIr {
             wildcard: BTreeMap::new(),
             aliases: BTreeMap::new(),
             vars: BTreeSet::new(),
+            var_types: Vec::new(),
             actions: Vec::new(),
         };
         for module in modules {
@@ -725,6 +787,13 @@ impl SystemIr {
                     Some("var") => {
                         if let Some(name) = decl["name"].as_str() {
                             this.vars.insert((module_name.clone(), name.to_string()));
+                            if let Some(ty) = decl["typeAnnotation"]["name"].as_str() {
+                                this.var_types.push((
+                                    module_name.clone(),
+                                    name.to_string(),
+                                    ty.to_string(),
+                                ));
+                            }
                         }
                     }
                     Some("def") => {
@@ -764,6 +833,23 @@ impl SystemIr {
             .iter()
             .find_map(|target| self.own.get(&(target.clone(), opcode.to_string())))
             .copied()
+    }
+
+    /// The variables declared as `<alias>::State` of the module `node`.
+    fn state_vars(&self, node: &str) -> BTreeSet<String> {
+        self.var_types
+            .iter()
+            .filter(|(module, _, ty)| {
+                ty.split_once("::").is_some_and(|(alias, ty)| {
+                    ty == "State"
+                        && self
+                            .aliases
+                            .get(&(module.clone(), alias.to_string()))
+                            .is_some_and(|target| target == node)
+                })
+            })
+            .map(|(_, name, _)| name.clone())
+            .collect()
     }
 
     /// Whether `name` in `module` is `<alias>::step` of the module `node`.
@@ -1199,6 +1285,7 @@ mod tests {
         ];
         Binding {
             state_var: "guard".to_string(),
+            missing: Vec::new(),
             outputs: Vec::new(),
             unmatched: Vec::new(),
             unknown: Vec::new(),
@@ -1326,6 +1413,7 @@ mod tests {
             wildcard: BTreeMap::new(),
             aliases: BTreeMap::new(),
             vars: BTreeSet::new(),
+            var_types: Vec::new(),
             actions: Vec::new(),
         };
         assert_eq!(ir.resolve("system", "helper"), Some(1));
@@ -1365,6 +1453,7 @@ mod tests {
                 "node".to_string(),
             )]),
             vars: BTreeSet::new(),
+            var_types: Vec::new(),
             actions: vec![("system".into(), "step".into(), action)],
         };
         let calls = |action: Value| ir(action).scan("node").actions["step"];
@@ -1443,6 +1532,7 @@ mod tests {
             wildcard: BTreeMap::new(),
             aliases: BTreeMap::from([(("system".into(), "N".into()), "node".into())]),
             vars: BTreeSet::new(),
+            var_types: Vec::new(),
             actions: Vec::new(),
         };
 
@@ -1503,6 +1593,7 @@ mod tests {
     fn dummy(node: &str) -> Binding {
         Binding {
             state_var: "plant".to_string(),
+            missing: Vec::new(),
             outputs: Vec::new(),
             unmatched: Vec::new(),
             unknown: Vec::new(),
