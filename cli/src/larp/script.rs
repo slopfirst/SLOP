@@ -99,21 +99,7 @@ pub fn run_trace(
 
     let itf = quint::trace(&project, &quint, &spec, settings, resolved_out.as_deref())?;
     match write_parsed(&project, &spec, &itf, Some((ir, map_json))) {
-        Ok((script_path, unbound)) => {
-            if unbound.is_empty() {
-                eprintln!("slop: LARP script written to {}", script_path.display());
-            } else {
-                let shown: Vec<String> = unbound
-                    .iter()
-                    .map(|u| format!("`{}` (step {})", u.action, u.i))
-                    .collect();
-                eprintln!(
-                    "slop: LARP script written to {} (unbound actions with no @C command: {})",
-                    script_path.display(),
-                    shown.join(", ")
-                );
-            }
-        }
+        Ok(written) => written.report(),
         Err(err) => {
             eprintln!("slop: no LARP script for this trace: {err:#}");
         }
@@ -145,25 +131,48 @@ pub fn run_itf(config: Option<&Path>, spec_override: Option<&Path>, itf: &Path) 
             .unwrap_or(abs_itf),
         _ => abs_itf,
     };
-    let script = write(&project, &spec, &itf_arg)?;
-    eprintln!("slop: LARP script written to {}", script.display());
+    write_parsed(&project, &spec, &itf_arg, None)?.report();
     Ok(())
 }
 
-/// Writes the LARP script of the ITF trace `itf` next to it, and returns its
-/// path. `spec` is the spec that made the trace: the script stores its path
-/// and hash, so `slop larp` can refuse a script whose spec changed.
-pub fn write(project: &Project, spec: &Path, itf: &Path) -> Result<PathBuf> {
-    let (path, _) = write_parsed(project, spec, itf, None)?;
-    Ok(path)
+/// A LARP script on disk, with what it leaves out.
+struct Written {
+    path: PathBuf,
+    unbound: Vec<UnboundAction>,
+    notes: Vec<String>,
 }
 
+impl Written {
+    fn report(&self) {
+        if self.unbound.is_empty() {
+            eprintln!("slop: LARP script written to {}", self.path.display());
+        } else {
+            let shown: Vec<String> = self
+                .unbound
+                .iter()
+                .map(|u| format!("`{}` (step {})", u.action, u.i))
+                .collect();
+            eprintln!(
+                "slop: LARP script written to {} (unbound actions with no @C command: {})",
+                self.path.display(),
+                shown.join(", ")
+            );
+        }
+        for note in &self.notes {
+            eprintln!("slop: LARP script: {note}");
+        }
+    }
+}
+
+/// Writes the LARP script of the ITF trace `itf` next to it. `spec` is the
+/// spec that made the trace: the script stores its path and hash, so
+/// `slop larp` can refuse a script whose spec changed.
 fn write_parsed(
     project: &Project,
     spec: &Path,
     itf: &Path,
     parsed: Option<(Value, Value)>,
-) -> Result<(PathBuf, Vec<UnboundAction>)> {
+) -> Result<Written> {
     let path = path_for(itf)?;
     let root = project
         .root
@@ -187,7 +196,7 @@ fn write_parsed(
     };
     let spec_sha256 = spec_sha256_from_source_map(&root, &map_json)?;
 
-    let script = Script::from_trace_with_ir(
+    let (script, notes) = Script::build(
         &trace,
         &nodes,
         Some(&ir),
@@ -195,11 +204,14 @@ fn write_parsed(
         &spec_sha256,
         &project.manifest.invariant,
     )?;
-    let unbound = script.unbound_actions.clone();
     let out_path = project.root.join(&path);
     fs::write(&out_path, script.to_text()?)
         .with_context(|| format!("cannot write {}", path.display()))?;
-    Ok((path, unbound))
+    Ok(Written {
+        path,
+        unbound: script.unbound_actions,
+        notes,
+    })
 }
 
 /// A LARP script comes only from a counterexample of the spec it names:
@@ -364,11 +376,14 @@ pub struct NodeLayout {
 
 /// Resolves `(state_var, outputs)` for each manifest node from the ITF trace
 /// and (when available) the parsed Quint IR. Works for any system manifest,
-/// not just the `tank_pump` demo nodes.
+/// not just the `tank_pump` demo nodes. An output binds only to a bool or int
+/// variable. An output whose only matching variable holds something else, for
+/// example a plant record of the same name, is left out with a note.
 pub fn resolve_node_layouts(
     nodes: &[&str],
     ir: Option<&Value>,
     trace: &Trace,
+    notes: &mut Vec<String>,
 ) -> Result<Vec<NodeLayout>> {
     let s0 = trace
         .states
@@ -440,11 +455,28 @@ pub fn resolve_node_layouts(
                     format!("{state_var}_{field}"),
                     field.clone(),
                 ];
-                if let Some(var) = var_candidates
-                    .into_iter()
-                    .find(|v| s0.contains_key(v) && v != "now_ms" && !mode_vars.contains(v))
-                {
-                    outputs.push((field, var));
+                let mut not_plain = None;
+                let mut bound = None;
+                for var in var_candidates {
+                    let Some(value) = s0.get(&var) else {
+                        continue;
+                    };
+                    if var == "now_ms" || mode_vars.contains(&var) {
+                        continue;
+                    }
+                    if plain(value).is_ok() {
+                        bound = Some(var);
+                        break;
+                    }
+                    not_plain.get_or_insert(var);
+                }
+                match (bound, not_plain) {
+                    (Some(var), _) => outputs.push((field, var)),
+                    (None, Some(var)) => notes.push(format!(
+                        "node `{node}` output `{field}` is not compared at any step: \
+                         the trace variable `{var}` is not a bool or an int"
+                    )),
+                    (None, None) => {}
                 }
             }
         }
@@ -650,9 +682,7 @@ impl Script {
     }
 
     /// Turns `trace` into a script using `ir` (when present) to discover node
-    /// output variables generically from the manifest. Actions without a bench
-    /// `@C` mapping are recorded in `unbound_actions` with their step index
-    /// rather than failing the whole trace.
+    /// output variables generically from the manifest.
     pub fn from_trace_with_ir(
         trace: &Trace,
         nodes: &[&str],
@@ -661,10 +691,30 @@ impl Script {
         spec_sha256: &str,
         invariant: &str,
     ) -> Result<Self> {
-        let layouts = resolve_node_layouts(nodes, ir, trace)?;
+        Self::build(trace, nodes, ir, spec, spec_sha256, invariant).map(|(script, _)| script)
+    }
+
+    /// Like `from_trace_with_ir`, and also returns one note per thing the
+    /// script leaves out. Degrades per step, not per trace: an action with no
+    /// bench `@C` mapping, or a `set_plant`, `fault_on` or `fault_off` whose
+    /// `@C` arguments the trace does not carry, goes to `unbound_actions` with
+    /// its step index. A node output with no bool or int variable is left out
+    /// of `expect`. Only a trace with no fixed `tick` fails as a whole, because
+    /// `tick_ms` is a required positive field of the script.
+    pub fn build(
+        trace: &Trace,
+        nodes: &[&str],
+        ir: Option<&Value>,
+        spec: &str,
+        spec_sha256: &str,
+        invariant: &str,
+    ) -> Result<(Self, Vec<String>)> {
+        let mut notes = Vec::new();
+        let layouts = resolve_node_layouts(nodes, ir, trace, &mut notes)?;
 
         // Check that every step has a non-empty action name and at least one `tick`.
         let mut has_tick = false;
+        let mut first_seen: Vec<(&str, usize)> = Vec::new();
         for (k, _) in trace.states.iter().enumerate().skip(1) {
             let action = trace.action(k);
             if action.is_empty() {
@@ -677,8 +727,25 @@ impl Script {
             if action == "tick" {
                 has_tick = true;
             }
+            if !first_seen.iter().any(|(name, _)| *name == action) {
+                first_seen.push((action, k));
+            }
         }
-        ensure!(has_tick, "the trace has no `tick` step");
+        if !has_tick {
+            let shown: Vec<String> = first_seen
+                .iter()
+                .map(|(name, k)| format!("`{name}` (first at step {k})"))
+                .collect();
+            bail!(
+                "the trace has no `tick` step, so it gives no fixed `tick_ms` (actions: {}). \
+                 LARP needs a system spec that moves time with a named `tick` action of fixed size",
+                if shown.is_empty() {
+                    "none".to_string()
+                } else {
+                    shown.join(", ")
+                }
+            );
+        }
 
         let mut tick_ms = None;
         let mut steps = Vec::new();
@@ -704,8 +771,34 @@ impl Script {
                         }
                         Map::new()
                     }
-                    "set_plant" => plant_args(state)?,
-                    "fault_on" | "fault_off" => fault_args(state)?,
+                    "set_plant" | "fault_on" | "fault_off" => {
+                        let built = if action == "set_plant" {
+                            plant_args(state)
+                                .context("`set_plant` needs int nondet picks `tank` and `cistern`")
+                        } else {
+                            fault_args(state).with_context(|| {
+                                format!("`{action}` needs a `fault` nondet pick of a bench fault")
+                            })
+                        };
+                        match built {
+                            Ok(args) => {
+                                ensure!(
+                                    t_ms == before,
+                                    "action `{action}` moves time from {before} to {t_ms}. \
+                                     Only `tick` may"
+                                );
+                                args
+                            }
+                            Err(err) => {
+                                notes.push(format!("step {k} `{action}` is unbound: {err:#}"));
+                                unbound_actions.push(UnboundAction {
+                                    i: k,
+                                    action: action.clone(),
+                                });
+                                Map::new()
+                            }
+                        }
+                    }
                     other => {
                         unbound_actions.push(UnboundAction {
                             i: k,
@@ -714,11 +807,6 @@ impl Script {
                         Map::new()
                     }
                 };
-                ensure!(
-                    !matches!(action.as_str(), "set_plant" | "fault_on" | "fault_off")
-                        || t_ms == before,
-                    "action `{action}` moves time from {before} to {t_ms}. Only `tick` may"
-                );
                 let mut expect = BTreeMap::new();
                 for layout in &layouts {
                     let mut fields = Map::new();
@@ -739,14 +827,15 @@ impl Script {
             };
             steps.push(step().with_context(|| format!("trace step {k}"))?);
         }
-        Ok(Self {
+        let script = Self {
             spec: spec.to_string(),
             spec_sha256: spec_sha256.to_string(),
             invariant: invariant.to_string(),
             tick_ms: tick_ms.ok_or_else(|| anyhow!("the trace has no `tick` step"))?,
             steps,
             unbound_actions,
-        })
+        };
+        Ok((script, notes))
     }
 
     #[allow(dead_code)] // Used by `slop larp` in C6 (#29) and unit tests.
@@ -977,6 +1066,13 @@ mod tests {
         .unwrap();
         let err = validate_trace_actions(&no_tick).unwrap_err().to_string();
         assert!(err.contains("no `tick` step"), "{err}");
+        let err = Script::from_trace(&no_tick, &[], "s.qnt", "h", "safe")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("no `tick` step") && err.contains("`set_plant` (first at step 1)"),
+            "{err}"
+        );
 
         // Generic manifest node + unbound action produces a script listing `unbound_actions`.
         let generic = Trace::from_json(&json!({

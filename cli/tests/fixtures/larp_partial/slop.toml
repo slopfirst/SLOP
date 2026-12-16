@@ -1,0 +1,22 @@
+# A non-demo system whose trace LARP can only partly drive: its `fault_on`
+# has no `fault` nondet pick, and the heater output `vent` shares its name
+# with a record variable. The LARP script degrades per step, not per trace.
+spec = "quint/larp_partial/system.qnt"
+invariant = "safe"
+
+[[node]]
+name = "heater"
+id = 1
+target = "esp32c3"
+lang = "c"
+project = "firmware/heater"
+
+[bench]
+id = 2
+module = "room"
+target = "esp32s3"
+project = "firmware/bench"
+
+[quint]
+max_samples = 10000
+max_steps = 40

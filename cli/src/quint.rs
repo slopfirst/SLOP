@@ -598,7 +598,8 @@ pub fn trace(
             fs::write(&itf_abs, normalized)
                 .with_context(|| format!("cannot write {}", itf.display()))?;
             eprintln!(
-                "slop: invariant `{invariant}` is violated. Trace written to {}",
+                "slop: invariant `{invariant}` is violated (seed {}). Trace written to {}",
+                settings.seed,
                 itf.display()
             );
             Ok(itf)
