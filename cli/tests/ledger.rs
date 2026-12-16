@@ -93,6 +93,29 @@ fn explicit_file_gets_one_line_per_command() {
 }
 
 #[test]
+fn command_tells_gen_from_gen_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = dir.path().join("runs.jsonl");
+    let missing = dir.path().join("missing").join("slop.toml");
+    for mode in [&["gen"][..], &["gen", "--check", "--node", "pump"]] {
+        Command::new(env!("CARGO_BIN_EXE_slop"))
+            .args(["--config", missing.to_str().unwrap()])
+            .args(mode)
+            .env("SLOP_RUN_LEDGER", &ledger)
+            .output()
+            .unwrap();
+    }
+
+    let lines = lines(&ledger);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["command"], "gen");
+    assert_eq!(
+        lines[1]["command"], "gen --check",
+        "the node name is not recorded"
+    );
+}
+
+#[test]
 fn on_by_default_one_object_per_run() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("runs");

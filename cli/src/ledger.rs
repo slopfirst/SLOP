@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use clap::CommandFactory;
+use clap::parser::ValueSource;
 use serde_json::{Map, Value, json};
 
 /// A file to append to instead of the default layout, or `off` to write nothing.
@@ -213,7 +214,17 @@ pub fn outcome(exit_code: u8) -> &'static str {
     }
 }
 
-/// Subcommand path from the real argument list, for example `replay host` or `check`.
+/// Flags that change what a command does, not only how it prints. The ledger records
+/// their names when given, never their values.
+const MODE_FLAGS: &[(&str, &[&str])] = &[
+    ("check", &["exhaustive"]),
+    ("gen", &["check"]),
+    ("prove", &["proofs", "inductive", "synthesize"]),
+    ("trace", &["itf"]),
+];
+
+/// Subcommand path and the mode flags given, from the real argument list, for example
+/// `replay host`, `check` or `gen --check`.
 fn command_path(args: Vec<std::ffi::OsString>) -> String {
     let Ok(matches) = crate::Cli::command().try_get_matches_from(args) else {
         return "unknown".to_string();
@@ -225,10 +236,19 @@ fn command_path(args: Vec<std::ffi::OsString>) -> String {
         current = sub;
     }
     if names.is_empty() {
-        "slop".to_string()
-    } else {
-        names.join(" ")
+        return "slop".to_string();
     }
+    let path = names.join(" ");
+    let modes = MODE_FLAGS
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map_or(&[][..], |(_, flags)| *flags);
+    for flag in modes {
+        if current.value_source(flag) == Some(ValueSource::CommandLine) {
+            names.push(format!("--{flag}"));
+        }
+    }
+    names.join(" ")
 }
 
 /// UTC time as `YYYY-MM-DDTHH:MM:SS.mmmZ`, without a date crate.
@@ -306,6 +326,52 @@ mod tests {
         assert_eq!(v["run_id"], "r1");
         assert!(v.get("target").is_none());
         assert!(!line.contains('\n'));
+    }
+
+    fn path_of(args: &[&str]) -> String {
+        command_path(
+            std::iter::once("slop")
+                .chain(args.iter().copied())
+                .map(Into::into)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn command_keeps_mode_flags_and_drops_values() {
+        assert_eq!(path_of(&["gen"]), "gen");
+        assert_eq!(path_of(&["gen", "--check", "--json"]), "gen --check");
+        assert_eq!(path_of(&["gen", "--node", "pump"]), "gen");
+        assert_eq!(path_of(&["check", "--verify", "-v"]), "check --exhaustive");
+        assert_eq!(path_of(&["--spec", "s.qnt", "check", "--json"]), "check");
+        assert_eq!(
+            path_of(&["trace", "--itf", "/home/a/t.itf.json"]),
+            "trace --itf"
+        );
+        assert_eq!(path_of(&["trace", "--out", "/home/a/t.itf.json"]), "trace");
+        assert_eq!(path_of(&["prove", "--inductive"]), "prove --inductive");
+        assert_eq!(path_of(&["prove", "--proofs", "p.lean"]), "prove --proofs");
+        assert_eq!(
+            path_of(&["replay", "host", "t.json", "--node", "n"]),
+            "replay host"
+        );
+        assert_eq!(path_of(&["report", "sign", "--node", "n"]), "report sign");
+        assert_eq!(path_of(&["nope"]), "unknown");
+    }
+
+    #[test]
+    fn mode_flags_exist() {
+        let cli = crate::Cli::command();
+        for (path, flags) in MODE_FLAGS {
+            let sub = cli.find_subcommand(path).expect(path);
+            for flag in *flags {
+                assert!(
+                    sub.get_arguments()
+                        .any(|a| a.get_id() == *flag && a.get_long() == Some(*flag)),
+                    "{path} --{flag}"
+                );
+            }
+        }
     }
 
     #[test]
