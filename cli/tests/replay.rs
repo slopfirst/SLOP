@@ -257,6 +257,100 @@ fn replay_host_compares_the_fields_a_trace_of_an_older_state_has() {
     assert!(out.contains(not_compared), "{out}");
 }
 
+/// Heater v1 with an `enabled` field: off until enabled, and `init` leaves
+/// it disabled.
+fn with_enabled(heater: &str) -> String {
+    heater
+        .replace(
+            "type State = { mode: Mode, temp: int }",
+            "type State = { mode: Mode, temp: int, enabled: bool }",
+        )
+        .replace(
+            "pure val init: State = { mode: Off, temp: 20 }",
+            "pure val init: State = { mode: Off, temp: 20, enabled: false }",
+        )
+        .replace(
+            "val mode = match s.mode {",
+            "val mode = if (not(s.enabled)) Off else match s.mode {",
+        )
+        .replace(
+            "{ state: { mode: mode, temp: temp }",
+            "{ state: { mode: mode, temp: temp, enabled: s.enabled }",
+        )
+}
+
+/// A v1 trace on a spec whose node `State` has a field more, which the
+/// system spec sets outside the module's `init` and `step`: in `init`
+/// (`H::init.with(...)`) or after the step (`r.state.with(...)`). Both specs
+/// still break `safe`, but the logic, started from the module's `init`, never
+/// enables the heater and would leave the counterexample. Replay cannot see
+/// the field in the trace, so it gives no verdict instead of a PASS.
+#[test]
+fn replay_host_gives_no_verdict_when_the_system_sets_a_field_the_trace_lacks() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    let project = tempfile::tempdir().unwrap();
+    copy_dir(Path::new(FIXTURE), project.path());
+    let out = slop(
+        project.path(),
+        &quint,
+        &["trace", "--spec", "quint/thermostat/system_v1.qnt"],
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let trace = project
+        .path()
+        .join("quint/traces/thermostat/system_v1.itf.json");
+    let dir = project.path().join("quint/thermostat");
+    let v1 = fs::read_to_string(dir.join("heater_v1.qnt")).unwrap();
+    fs::write(dir.join("heater_v3.qnt"), with_enabled(&v1)).unwrap();
+    let system = fs::read_to_string(dir.join("system_v1.qnt"))
+        .unwrap()
+        .replace("./heater_v1\"", "./heater_v3\"");
+    let enabled_at_init = system.replace(
+        "heater' = H::init,",
+        "heater' = H::init.with(\"enabled\", true),",
+    );
+    let enabled_after_step = system.replace(
+        "heater' = r.state,",
+        "heater' = r.state.with(\"enabled\", true),",
+    );
+    assert_ne!(enabled_at_init, system);
+    assert_ne!(enabled_after_step, system);
+    fs::write(dir.join("system_v3.qnt"), enabled_at_init).unwrap();
+    fs::write(dir.join("system_v4.qnt"), enabled_after_step).unwrap();
+
+    for (spec, why) in [
+        (
+            "system_v3.qnt",
+            "action `init` does not set `heater'` to `<alias>::init`",
+        ),
+        (
+            "system_v4.qnt",
+            "action `tick` sets `heater'` to something other than",
+        ),
+    ] {
+        let out = replay(
+            project.path(),
+            &quint,
+            &trace,
+            "heater",
+            &format!("quint/thermostat/{spec}"),
+        );
+        let out_text = text(&out);
+        assert_eq!(out.status.code(), Some(3), "{spec}: {out_text}");
+        assert!(
+            out_text.contains("lacks the state field(s) enabled"),
+            "{spec}: {out_text}"
+        );
+        assert!(out_text.contains(why), "{spec}: {out_text}");
+        assert!(!out_text.contains("PASS"), "{spec}: {out_text}");
+    }
+}
+
 #[test]
 fn replay_host_rejects_bad_input_with_clear_errors() {
     let Some(quint) = require_quint() else {

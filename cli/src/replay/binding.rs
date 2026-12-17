@@ -134,6 +134,28 @@ pub fn for_node(
     // Only the actions the trace takes matter: a wrapper such as
     // `step = any { ... }` also calls `step`, but never shows in a trace.
     let taken: BTreeSet<&str> = (1..trace.states.len()).map(|k| trace.action(k)).collect();
+    if !missing.is_empty() {
+        // The harness starts the missing fields from the module's `init` and
+        // changes them only in its `step`. Judge them so only when the system
+        // spec does the same, else a value the spec gives them is never seen.
+        let steps = |action: &str| {
+            scan.actions.get(action).copied().unwrap_or(false)
+                && (matches!(feed, Feed::Steps { .. }) || action == "tick")
+        };
+        if let Some(why) = ir.other_write(node, &state_var, &taken, steps) {
+            return Err(exit::error(
+                exit::Code::NoVerdict,
+                format!(
+                    "node `{node}`: the trace variable `{state_var}` lacks the state field(s) \
+                     {} of the node's `State`, so the trace comes from an older spec. Replay \
+                     follows such fields only when the system spec starts `{state_var}` from \
+                     the `init` of module `{node}` and changes it only through its `step`, \
+                     as the logic does. Here {why}. Replay cannot judge this node",
+                    missing.join(", ")
+                ),
+            ));
+        }
+    }
     let mut unknown = Vec::new();
     if let Feed::Steps { inputs } = &feed {
         for (action, inputs) in inputs.iter().filter(|(a, _)| taken.contains(a.as_str())) {
@@ -839,29 +861,214 @@ impl SystemIr {
     fn state_vars(&self, node: &str) -> BTreeSet<String> {
         self.var_types
             .iter()
-            .filter(|(module, _, ty)| {
-                ty.split_once("::").is_some_and(|(alias, ty)| {
-                    ty == "State"
-                        && self
-                            .aliases
-                            .get(&(module.clone(), alias.to_string()))
-                            .is_some_and(|target| target == node)
-                })
-            })
+            .filter(|(module, _, ty)| self.is_node_member(module, ty, node, "State"))
             .map(|(_, name, _)| name.clone())
             .collect()
     }
 
     /// Whether `name` in `module` is `<alias>::step` of the module `node`.
     fn is_node_step(&self, module: &str, name: &str, node: &str) -> bool {
-        let Some((alias, step)) = name.split_once("::") else {
+        self.is_node_member(module, name, node, "step")
+    }
+
+    /// Whether `name` in `module` is `<alias>::<member>` of the module `node`.
+    fn is_node_member(&self, module: &str, name: &str, node: &str, member: &str) -> bool {
+        let Some((alias, rest)) = name.split_once("::") else {
             return false;
         };
-        step == "step"
+        rest == member
             && self
                 .aliases
                 .get(&(module.to_string(), alias.to_string()))
                 .is_some_and(|target| target == node)
+    }
+
+    /// Why the system spec may give `var`, the node state, values that the
+    /// harness does not: it starts the node from the module's `init` and
+    /// changes it only in the module's `step`, on the actions where `steps`
+    /// holds. `None` when action `init` sets `var` to `<alias>::init`, and
+    /// every action in `taken` sets it to `<alias>::step(var, ...).state`
+    /// where the harness steps the node and to `var` where it does not.
+    fn other_write(
+        &self,
+        node: &str,
+        var: &str,
+        taken: &BTreeSet<&str>,
+        steps: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        let Some(module) = self
+            .var_types
+            .iter()
+            .find(|(module, name, ty)| {
+                name == var && self.is_node_member(module, ty, node, "State")
+            })
+            .map(|(module, _, _)| module.as_str())
+        else {
+            return Some(format!("the system spec does not declare `{var}`"));
+        };
+        let writes = |action: &str| {
+            let (_, _, body) = self
+                .actions
+                .iter()
+                .find(|(m, name, _)| m == module && name == action)?;
+            let mut writes = Writes::default();
+            let mut walk = WriteWalk {
+                node,
+                var,
+                stack: Vec::new(),
+                scope: Vec::new(),
+                writes: &mut writes,
+            };
+            self.walk_writes(module, body, &mut walk);
+            Some(writes)
+        };
+        let bare = format!("`{var}`");
+        let stepped = format!("`<alias>::step({var}, ...).state`");
+        match writes("init") {
+            None => return Some(format!("module `{module}` has no action `init`")),
+            Some(w) if w.init && !w.kept && !w.stepped && !w.other => {}
+            Some(_) => {
+                return Some(format!(
+                    "action `init` does not set `{var}'` to `<alias>::init` of module `{node}` \
+                     alone, as it is, so the new fields may start from other values"
+                ));
+            }
+        }
+        for action in taken.iter().filter(|action| **action != "init") {
+            let Some(w) = writes(action) else {
+                return Some(format!("module `{module}` has no action `{action}`"));
+            };
+            if w.init || w.other {
+                return Some(format!(
+                    "action `{action}` sets `{var}'` to something other than {bare} or \
+                     {stepped}, such as a `.with`, a spread or an `if`, so it may change the \
+                     new fields outside `step`"
+                ));
+            }
+            if steps(action) && w.kept {
+                return Some(format!(
+                    "action `{action}` calls the `step` of module `{node}` but also keeps \
+                     {bare} as it is, while the logic steps there"
+                ));
+            }
+            if !steps(action) && w.stepped {
+                return Some(format!(
+                    "action `{action}` sets `{var}'` to {stepped}, but replay does not step \
+                     the logic there"
+                ));
+            }
+        }
+        None
+    }
+
+    /// Notes every `var' = ...` in `expr`, following the definitions it
+    /// names, as [`SystemIr::walk`] does.
+    fn walk_writes(&self, module: &str, expr: &Value, walk: &mut WriteWalk) {
+        match expr {
+            Value::Array(items) => {
+                for item in items {
+                    self.walk_writes(module, item, walk);
+                }
+            }
+            Value::Object(object) => match object.get("kind").and_then(Value::as_str) {
+                Some("let") => {
+                    let opdef = &object["opdef"];
+                    self.walk_writes(module, opdef, walk);
+                    let step = self.is_var_step(module, &opdef["expr"], walk);
+                    let name = opdef["name"].as_str().unwrap_or_default().to_string();
+                    walk.scope.push((name, step));
+                    self.walk_writes(module, &object["expr"], walk);
+                    walk.scope.pop();
+                }
+                Some("lambda") => {
+                    let params = object["params"]
+                        .as_array()
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    for param in params {
+                        let name = param["name"].as_str().unwrap_or_default().to_string();
+                        walk.scope.push((name, false));
+                    }
+                    self.walk_writes(module, &object["expr"], walk);
+                    walk.scope.truncate(walk.scope.len() - params.len());
+                }
+                _ => {
+                    let opcode = object.get("opcode").and_then(Value::as_str);
+                    let args = object.get("args").and_then(Value::as_array);
+                    if opcode == Some("assign")
+                        && let Some([target, value]) = args.map(Vec::as_slice)
+                        && target["name"] == walk.var
+                    {
+                        self.note_write(module, value, walk);
+                    }
+                    let name = match opcode {
+                        Some(opcode) => Some(opcode),
+                        None if object.get("kind").and_then(Value::as_str) == Some("name") => {
+                            object.get("name").and_then(Value::as_str)
+                        }
+                        None => None,
+                    };
+                    if let Some(name) = name
+                        && !walk.scope.iter().any(|(local, _)| local == name)
+                        && let Some(index) = self.resolve(module, name)
+                        && !walk.stack.contains(&index)
+                    {
+                        let scope = std::mem::take(&mut walk.scope);
+                        walk.stack.push(index);
+                        self.walk_writes(&self.defs[index].module, &self.defs[index].body, walk);
+                        walk.stack.pop();
+                        walk.scope = scope;
+                    }
+                    for value in object.values() {
+                        self.walk_writes(module, value, walk);
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// Sorts one value assigned to the node state variable.
+    fn note_write(&self, module: &str, value: &Value, walk: &mut WriteWalk) {
+        let name = if value["kind"] == "name" {
+            value["name"].as_str()
+        } else {
+            None
+        };
+        if name == Some(walk.var) && !walk.local(walk.var) {
+            walk.writes.kept = true;
+        } else if name.is_some_and(|name| self.is_node_member(module, name, walk.node, "init")) {
+            walk.writes.init = true;
+        } else if value["kind"] == "app"
+            && value["opcode"] == "field"
+            && let Some([of, field]) = value["args"].as_array().map(Vec::as_slice)
+            && field["value"] == "state"
+            && (self.is_var_step(module, of, walk)
+                || (of["kind"] == "name"
+                    && of["name"].as_str().is_some_and(|name| {
+                        walk.scope
+                            .iter()
+                            .rev()
+                            .find(|(local, _)| local == name)
+                            .is_some_and(|(_, step)| *step)
+                    })))
+        {
+            walk.writes.stepped = true;
+        } else {
+            walk.writes.other = true;
+        }
+    }
+
+    /// Whether `expr` is `<alias>::step(var, ...)` of the node, with the
+    /// state variable itself as the state.
+    fn is_var_step(&self, module: &str, expr: &Value, walk: &WriteWalk) -> bool {
+        expr["kind"] == "app"
+            && expr["opcode"]
+                .as_str()
+                .is_some_and(|opcode| self.is_node_step(module, opcode, walk.node))
+            && expr["args"][0]["kind"] == "name"
+            && expr["args"][0]["name"] == walk.var
+            && !walk.local(walk.var)
     }
 
     fn scan(&self, node: &str) -> Scan {
@@ -1014,6 +1221,38 @@ struct Walk<'a> {
     scope: Vec<(String, Bound)>,
     found: &'a mut bool,
     calls: &'a mut Calls,
+}
+
+/// The values that one action assigns to the node state variable.
+#[derive(Default)]
+struct Writes {
+    /// `<alias>::init` of the node module.
+    init: bool,
+    /// The variable itself, unchanged.
+    kept: bool,
+    /// `<alias>::step(var, ...).state`, directly or through a `val`.
+    stepped: bool,
+    /// Anything else, such as `r.state.with(...)`.
+    other: bool,
+}
+
+/// The state of a walk for the writes of the node state variable `var`.
+struct WriteWalk<'a> {
+    node: &'a str,
+    var: &'a str,
+    /// Definitions entered, to stop on recursion.
+    stack: Vec<usize>,
+    /// Names bound at this point, innermost last, and whether each is a
+    /// `val` of `<alias>::step(var, ...)`.
+    scope: Vec<(String, bool)>,
+    writes: &'a mut Writes,
+}
+
+impl WriteWalk<'_> {
+    /// Whether a `val`, a `nondet` or a parameter binds `name` here.
+    fn local(&self, name: &str) -> bool {
+        self.scope.iter().any(|(local, _)| local == name)
+    }
 }
 
 /// Extracts a literal `bool`, `int` (including unary `-` on an int), or nullary
@@ -1573,6 +1812,74 @@ mod tests {
             Some(&Arg::Name("FLAG".into(), Bound::Local))
         );
         assert_eq!(calls.args.get("b"), Some(&Arg::Lit(Val::Int(-100))));
+    }
+
+    /// Replay follows the state fields a trace lacks only when the system
+    /// spec starts the node from `H::init` and changes it only to
+    /// `H::step(n, ...).state`, where the logic steps.
+    #[test]
+    fn only_init_and_step_may_write_the_node_state() {
+        use serde_json::json;
+        let name = |name: &str| json!({ "kind": "name", "name": name });
+        let app = |opcode: &str, args: Vec<Value>| json!({ "kind": "app", "opcode": opcode, "args": args });
+        let assign = |value: Value| app("assign", vec![name("n"), value]);
+        let state_of = |of: Value| {
+            app(
+                "field",
+                vec![of, json!({ "kind": "str", "value": "state" })],
+            )
+        };
+        let step = |of: Value| app("H::step", vec![of, name("i")]);
+        let with = |of: Value| {
+            app(
+                "with",
+                vec![
+                    of,
+                    json!({ "kind": "str", "value": "on" }),
+                    json!({ "kind": "bool", "value": true }),
+                ],
+            )
+        };
+        let via_val = |of: Value, then: Value| {
+            json!({
+                "kind": "let",
+                "opdef": { "kind": "def", "name": "r", "qualifier": "val", "expr": of },
+                "expr": then,
+            })
+        };
+        let check = |init: Value, tick: Value| {
+            let ir = SystemIr {
+                aliases: BTreeMap::from([(("system".into(), "H".into()), "node".into())]),
+                var_types: vec![("system".into(), "n".into(), "H::State".into())],
+                actions: vec![
+                    ("system".into(), "init".into(), init),
+                    ("system".into(), "tick".into(), tick),
+                ],
+                ..SystemIr::default()
+            };
+            ir.other_write("node", "n", &BTreeSet::from(["tick"]), |a| a == "tick")
+        };
+        let init = || assign(name("H::init"));
+        let stepped = || via_val(step(name("n")), assign(state_of(name("r"))));
+
+        assert_eq!(check(init(), stepped()), None);
+        assert_eq!(check(init(), assign(state_of(step(name("n"))))), None);
+
+        let why = check(assign(with(name("H::init"))), stepped()).unwrap();
+        assert!(why.contains("action `init`"), "{why}");
+        for tick in [
+            via_val(step(name("n")), assign(with(state_of(name("r"))))),
+            via_val(step(with(name("n"))), assign(state_of(name("r")))),
+            assign(app(
+                "ite",
+                vec![name("c"), state_of(step(name("n"))), name("n")],
+            )),
+        ] {
+            let why = check(init(), tick).unwrap();
+            assert!(why.contains("something other than"), "{why}");
+        }
+        let why = check(init(), via_val(step(name("n")), assign(name("n")))).unwrap();
+        assert!(why.contains("keeps"), "{why}");
     }
 
     fn power_states(node: &str) -> Vec<State> {

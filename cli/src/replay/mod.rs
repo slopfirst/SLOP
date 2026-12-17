@@ -215,7 +215,8 @@ fn host_inner(
         if !logic.missing.is_empty() {
             println!(
                 "not compared: state field {} is not in the trace variable `{}`, which comes \
-                 from an older `State`. The logic starts it from the init of this spec",
+                 from an older `State`. The logic starts it from the `init` of module `{node}`, \
+                 as this spec does",
                 logic.missing.join(", "),
                 logic.state_var
             );
