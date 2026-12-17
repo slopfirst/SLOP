@@ -1,12 +1,17 @@
 //! Fake bench child process speaking `@L` and `@C` using the generated plant
 //! and node logic, so `slop larp <trace> --bench fake` runs end-to-end on a
 //! laptop without hardware.
+//!
+//! The fake bench runs in lockstep with `slop larp`: it advances one tick only
+//! when `FakeBenchLink::read_line` finds nothing left to read and no command
+//! waiting for its ack, so every command lands at the tick the driver sent it
+//! on, however loaded the host.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -14,7 +19,11 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use tempfile::TempDir;
 
 use crate::generate::Rendered;
-use crate::larp::bench::Link;
+use crate::larp::bench::{self, Event, Link};
+
+/// Host-to-fake line that advances simulated time by one tick. Same as
+/// `TICK_LINE` in `FAKE_BENCH_C`. Internal to the fake: never sent to a real bench.
+const TICK_LINE: &str = "@T\n";
 
 const CTRL_WRAP_C: &str = r#"#define logic_init ctrl_logic_init
 #define logic_step ctrl_logic_step
@@ -98,13 +107,6 @@ const FAKE_BENCH_C: &str = r#"#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <sys/select.h>
-#include <unistd.h>
-#endif
-
 #include "plant.h"
 
 extern void ctrl_wrap_init(void);
@@ -128,6 +130,9 @@ extern void cistern_wrap_step(int32_t now_ms, int32_t sim,
 #define DELAY_MS     500
 #define REORDER_MAX  2000
 #define HOLD_LEN     16
+
+/* Host-to-fake line that advances one tick. Same as `TICK_LINE` in fake.rs. */
+#define TICK_LINE    "@T\n"
 
 typedef struct {
     bool used;
@@ -579,28 +584,16 @@ int main(void) {
     int64_t t_ms = 0;
     char line[512];
 
-    for (;;) {
-#ifndef _WIN32
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(STDIN_FILENO, &rfds);
-        struct timeval tv;
-        tv.tv_sec = 0;
-        tv.tv_usec = 10000; /* 10 ms wall-clock per 100 ms simulated tick */
-        int ready = select(STDIN_FILENO + 1, &rfds, NULL, NULL, &tv);
-        if (ready < 0) break;
-        if (ready > 0 && FD_ISSET(STDIN_FILENO, &rfds)) {
-            if (!fgets(line, sizeof line, stdin)) {
-                break;
-            }
+    /* Lockstep: simulated time moves one 100 ms tick per TICK_LINE from the
+     * host, never on a wall-clock timer, so CPU load cannot shift a command
+     * to a later tick. */
+    while (fgets(line, sizeof line, stdin)) {
+        if (strcmp(line, TICK_LINE) == 0) {
+            t_ms += 100;
+            step_once(t_ms);
+        } else {
             handle_cmd(t_ms, line);
-            continue;
         }
-#else
-        Sleep(5);
-#endif
-        t_ms += 100;
-        step_once(t_ms);
     }
     return 0;
 }
@@ -613,6 +606,10 @@ pub struct FakeBenchLink {
     stdin: Option<ChildStdin>,
     rx: Receiver<std::io::Result<String>>,
     _reader: Option<JoinHandle<()>>,
+    /// A tick was requested and its closing `plant` line is not read yet.
+    tick_pending: bool,
+    /// `@C` commands written whose `ack` line is not read yet.
+    unacked: usize,
 }
 
 impl FakeBenchLink {
@@ -666,21 +663,12 @@ impl FakeBenchLink {
             stdin: Some(stdin),
             rx,
             _reader: Some(reader),
+            tick_pending: false,
+            unacked: 0,
         })
     }
-}
 
-impl Link for FakeBenchLink {
-    fn read_line(&mut self, timeout: Duration) -> Result<Option<String>> {
-        match self.rx.recv_timeout(timeout) {
-            Ok(Ok(line)) => Ok(Some(line)),
-            Ok(Err(err)) => Err(err).context("fake bench read failed"),
-            Err(RecvTimeoutError::Timeout) => Ok(None),
-            Err(RecvTimeoutError::Disconnected) => Ok(None),
-        }
-    }
-
-    fn write_line(&mut self, line: &str) -> Result<()> {
+    fn send(&mut self, line: &str) -> Result<()> {
         let stdin = self
             .stdin
             .as_mut()
@@ -689,6 +677,44 @@ impl Link for FakeBenchLink {
             .write_all(line.as_bytes())
             .context("fake bench write failed")?;
         stdin.flush().context("fake bench flush failed")?;
+        Ok(())
+    }
+}
+
+impl Link for FakeBenchLink {
+    fn read_line(&mut self, timeout: Duration) -> Result<Option<String>> {
+        // The driver reads only once it has sent every command due at the
+        // current bench time, so an idle fake with nothing left to read may
+        // take the next tick.
+        let received = match self.rx.try_recv() {
+            Ok(received) => received,
+            Err(TryRecvError::Disconnected) => return Ok(None),
+            Err(TryRecvError::Empty) => {
+                if !self.tick_pending && self.unacked == 0 {
+                    self.send(TICK_LINE)?;
+                    self.tick_pending = true;
+                }
+                match self.rx.recv_timeout(timeout) {
+                    Ok(received) => received,
+                    Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                        return Ok(None);
+                    }
+                }
+            }
+        };
+        let line = received.context("fake bench read failed")?;
+        match bench::parse_line(&line) {
+            // `step_once` ends every tick with the plant line.
+            Ok(Some(Event::Plant { .. })) => self.tick_pending = false,
+            Ok(Some(Event::Ack { .. })) => self.unacked = self.unacked.saturating_sub(1),
+            _ => {}
+        }
+        Ok(Some(line))
+    }
+
+    fn write_line(&mut self, line: &str) -> Result<()> {
+        self.send(line)?;
+        self.unacked += 1;
         Ok(())
     }
 }
