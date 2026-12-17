@@ -31,6 +31,18 @@ pub const TARGET_VAR: &str = "SLOP_TARGET";
 /// Fields of the last `--json` envelope this process printed.
 static LAST_VERDICT: Mutex<Option<Map<String, Value>>> = Mutex::new(None);
 
+/// The mode a command resolved from its config when no mode flag picked it, see [`note_mode`].
+static RESOLVED_MODE: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// Called by a command that picks its mode from config when no flag is given (`prove`
+/// reads `[prove] proofs`), so the ledger records the job that ran, not only the flags typed.
+/// `mode` is the name of the flag that selects the same mode, without dashes.
+pub fn note_mode(mode: &'static str) {
+    if let Ok(mut m) = RESOLVED_MODE.lock() {
+        *m = Some(mode);
+    }
+}
+
 /// Called by `JsonVerdict::print`, so the ledger line carries the same verdict.
 pub fn note_verdict(envelope: &Value) {
     if let (Some(obj), Ok(mut last)) = (envelope.as_object(), LAST_VERDICT.lock()) {
@@ -60,8 +72,9 @@ impl Step {
             return;
         };
         let verdict = LAST_VERDICT.lock().ok().and_then(|mut v| v.take());
+        let mode = RESOLVED_MODE.lock().ok().and_then(|mut m| m.take());
         let line = step_line(
-            &command_path(env::args_os().collect()),
+            &with_mode(command_path(env::args_os().collect()), mode),
             exit_code,
             verdict.as_ref(),
             self.started,
@@ -251,6 +264,16 @@ fn command_path(args: Vec<std::ffi::OsString>) -> String {
     names.join(" ")
 }
 
+/// Adds `--<mode>` to `path` unless the flag was already typed.
+fn with_mode(path: String, mode: Option<&str>) -> String {
+    match mode {
+        Some(m) if !path.split(' ').any(|w| w.strip_prefix("--") == Some(m)) => {
+            format!("{path} --{m}")
+        }
+        _ => path,
+    }
+}
+
 /// UTC time as `YYYY-MM-DDTHH:MM:SS.mmmZ`, without a date crate.
 pub fn rfc3339(t: SystemTime) -> String {
     let d = t.duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -357,6 +380,22 @@ mod tests {
         );
         assert_eq!(path_of(&["report", "sign", "--node", "n"]), "report sign");
         assert_eq!(path_of(&["nope"]), "unknown");
+    }
+
+    #[test]
+    fn command_records_a_mode_resolved_from_config() {
+        // `slop prove` with `[prove] proofs` in slop.toml runs the Lean check.
+        assert_eq!(with_mode("prove".into(), Some("proofs")), "prove --proofs");
+        assert_eq!(
+            with_mode("prove".into(), Some("inductive")),
+            "prove --inductive"
+        );
+        // A typed flag is not repeated.
+        assert_eq!(
+            with_mode("prove --inductive".into(), Some("inductive")),
+            "prove --inductive"
+        );
+        assert_eq!(with_mode("gen".into(), None), "gen");
     }
 
     #[test]
