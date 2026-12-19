@@ -1,12 +1,17 @@
 //! Fake bench child process speaking `@L` and `@C` using the generated plant
 //! and node logic, so `slop larp <trace> --bench fake` runs end-to-end on a
 //! laptop without hardware.
+//!
+//! The fake bench runs in lockstep with `slop larp`: it advances one tick only
+//! when `FakeBenchLink::read_line` finds nothing left to read and no command
+//! waiting for its ack, so every command lands at the tick the driver sent it
+//! on, however loaded the host.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -14,7 +19,11 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use tempfile::TempDir;
 
 use crate::generate::Rendered;
-use crate::larp::bench::Link;
+use crate::larp::bench::{self, Event, Link};
+
+/// Host-to-fake line that advances simulated time by one tick. Same as
+/// `TICK_LINE` in `FAKE_BENCH_C`. Internal to the fake: never sent to a real bench.
+const TICK_LINE: &str = "@T\n";
 
 const CTRL_WRAP_C: &str = r#"#define logic_init ctrl_logic_init
 #define logic_step ctrl_logic_step
@@ -98,13 +107,6 @@ const FAKE_BENCH_C: &str = r#"#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <sys/select.h>
-#include <unistd.h>
-#endif
-
 #include "plant.h"
 
 extern void ctrl_wrap_init(void);
@@ -128,6 +130,9 @@ extern void cistern_wrap_step(int32_t now_ms, int32_t sim,
 #define DELAY_MS     500
 #define REORDER_MAX  2000
 #define HOLD_LEN     16
+
+/* Host-to-fake line that advances one tick. Same as `TICK_LINE` in fake.rs. */
+#define TICK_LINE    "@T\n"
 
 typedef struct {
     bool used;
@@ -579,28 +584,16 @@ int main(void) {
     int64_t t_ms = 0;
     char line[512];
 
-    for (;;) {
-#ifndef _WIN32
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(STDIN_FILENO, &rfds);
-        struct timeval tv;
-        tv.tv_sec = 0;
-        tv.tv_usec = 10000; /* 10 ms wall-clock per 100 ms simulated tick */
-        int ready = select(STDIN_FILENO + 1, &rfds, NULL, NULL, &tv);
-        if (ready < 0) break;
-        if (ready > 0 && FD_ISSET(STDIN_FILENO, &rfds)) {
-            if (!fgets(line, sizeof line, stdin)) {
-                break;
-            }
+    /* Lockstep: simulated time moves one 100 ms tick per TICK_LINE from the
+     * host, never on a wall-clock timer, so CPU load cannot shift a command
+     * to a later tick. */
+    while (fgets(line, sizeof line, stdin)) {
+        if (strcmp(line, TICK_LINE) == 0) {
+            t_ms += 100;
+            step_once(t_ms);
+        } else {
             handle_cmd(t_ms, line);
-            continue;
         }
-#else
-        Sleep(5);
-#endif
-        t_ms += 100;
-        step_once(t_ms);
     }
     return 0;
 }
@@ -613,14 +606,26 @@ pub struct FakeBenchLink {
     stdin: Option<ChildStdin>,
     rx: Receiver<std::io::Result<String>>,
     _reader: Option<JoinHandle<()>>,
+    /// A tick was requested and its closing `plant` line is not read yet.
+    tick_pending: bool,
+    /// `@C` commands written whose `ack` line is not read yet.
+    unacked: usize,
 }
 
 impl FakeBenchLink {
     /// Compiles the fake bench process from `rendered` C logic and spawns it
     /// with piped stdin/stdout.
     pub fn spawn(rendered: &[Rendered]) -> Result<Self> {
+        let sources: Vec<(&str, &[(PathBuf, String)])> = rendered
+            .iter()
+            .map(|r| (r.label.as_str(), r.files.as_slice()))
+            .collect();
+        Self::spawn_sources(&sources)
+    }
+
+    fn spawn_sources(sources: &[(&str, &[(PathBuf, String)])]) -> Result<Self> {
         let dir = TempDir::new().context("cannot create temp dir for fake bench")?;
-        let program = build_fake_bench(dir.path(), rendered)?;
+        let program = build_fake_bench(dir.path(), sources)?;
 
         let mut child = Command::new(&program)
             .stdin(Stdio::piped())
@@ -666,21 +671,12 @@ impl FakeBenchLink {
             stdin: Some(stdin),
             rx,
             _reader: Some(reader),
+            tick_pending: false,
+            unacked: 0,
         })
     }
-}
 
-impl Link for FakeBenchLink {
-    fn read_line(&mut self, timeout: Duration) -> Result<Option<String>> {
-        match self.rx.recv_timeout(timeout) {
-            Ok(Ok(line)) => Ok(Some(line)),
-            Ok(Err(err)) => Err(err).context("fake bench read failed"),
-            Err(RecvTimeoutError::Timeout) => Ok(None),
-            Err(RecvTimeoutError::Disconnected) => Ok(None),
-        }
-    }
-
-    fn write_line(&mut self, line: &str) -> Result<()> {
+    fn send(&mut self, line: &str) -> Result<()> {
         let stdin = self
             .stdin
             .as_mut()
@@ -689,6 +685,44 @@ impl Link for FakeBenchLink {
             .write_all(line.as_bytes())
             .context("fake bench write failed")?;
         stdin.flush().context("fake bench flush failed")?;
+        Ok(())
+    }
+}
+
+impl Link for FakeBenchLink {
+    fn read_line(&mut self, timeout: Duration) -> Result<Option<String>> {
+        // The driver reads only once it has sent every command due at the
+        // current bench time, so an idle fake with nothing left to read may
+        // take the next tick.
+        let received = match self.rx.try_recv() {
+            Ok(received) => received,
+            Err(TryRecvError::Disconnected) => return Ok(None),
+            Err(TryRecvError::Empty) => {
+                if !self.tick_pending && self.unacked == 0 {
+                    self.send(TICK_LINE)?;
+                    self.tick_pending = true;
+                }
+                match self.rx.recv_timeout(timeout) {
+                    Ok(received) => received,
+                    Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                        return Ok(None);
+                    }
+                }
+            }
+        };
+        let line = received.context("fake bench read failed")?;
+        match bench::parse_line(&line) {
+            // `step_once` ends every tick with the plant line.
+            Ok(Some(Event::Plant { .. })) => self.tick_pending = false,
+            Ok(Some(Event::Ack { .. })) => self.unacked = self.unacked.saturating_sub(1),
+            _ => {}
+        }
+        Ok(Some(line))
+    }
+
+    fn write_line(&mut self, line: &str) -> Result<()> {
+        self.send(line)?;
+        self.unacked += 1;
         Ok(())
     }
 }
@@ -704,11 +738,11 @@ impl Drop for FakeBenchLink {
     }
 }
 
-fn build_fake_bench(dir: &Path, rendered: &[Rendered]) -> Result<PathBuf> {
-    let plant = find_rendered(rendered, "bench")?;
-    let controller = find_rendered(rendered, "controller")?;
-    let tank = find_rendered(rendered, "tank")?;
-    let cistern = find_rendered(rendered, "cistern")?;
+fn build_fake_bench(dir: &Path, sources: &[(&str, &[(PathBuf, String)])]) -> Result<PathBuf> {
+    let plant = find_source(sources, "bench")?;
+    let controller = find_source(sources, "controller")?;
+    let tank = find_source(sources, "tank")?;
+    let cistern = find_source(sources, "cistern")?;
 
     let plant_dir = dir.join("plant");
     let ctrl_dir = dir.join("controller");
@@ -718,10 +752,10 @@ fn build_fake_bench(dir: &Path, rendered: &[Rendered]) -> Result<PathBuf> {
         fs::create_dir_all(d)?;
     }
 
-    write_rendered_c(&plant_dir, plant)?;
-    write_rendered_c(&ctrl_dir, controller)?;
-    write_rendered_c(&tank_dir, tank)?;
-    write_rendered_c(&cistern_dir, cistern)?;
+    write_c_files(&plant_dir, "bench", plant)?;
+    write_c_files(&ctrl_dir, "controller", controller)?;
+    write_c_files(&tank_dir, "tank", tank)?;
+    write_c_files(&cistern_dir, "cistern", cistern)?;
 
     fs::write(ctrl_dir.join("wrap.c"), CTRL_WRAP_C)?;
     fs::write(tank_dir.join("wrap.c"), TANK_WRAP_C)?;
@@ -802,15 +836,22 @@ fn build_fake_bench(dir: &Path, rendered: &[Rendered]) -> Result<PathBuf> {
     Ok(program)
 }
 
-fn find_rendered<'a>(rendered: &'a [Rendered], label: &str) -> Result<&'a Rendered> {
-    rendered.iter().find(|r| r.label == label).ok_or_else(|| {
-        anyhow!("fake bench requires the `{label}` module in slop.toml (tank_pump demo system)")
-    })
+fn find_source<'a>(
+    sources: &[(&str, &'a [(PathBuf, String)])],
+    label: &str,
+) -> Result<&'a [(PathBuf, String)]> {
+    sources
+        .iter()
+        .find(|(name, _)| *name == label)
+        .map(|(_, files)| *files)
+        .ok_or_else(|| {
+            anyhow!("fake bench requires the `{label}` module in slop.toml (tank_pump demo system)")
+        })
 }
 
-fn write_rendered_c(dir: &Path, rendered: &Rendered) -> Result<()> {
+fn write_c_files(dir: &Path, label: &str, files: &[(PathBuf, String)]) -> Result<()> {
     let mut wrote = false;
-    for (rel, content) in &rendered.files {
+    for (rel, content) in files {
         let Some(name) = rel.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
@@ -820,10 +861,123 @@ fn write_rendered_c(dir: &Path, rendered: &Rendered) -> Result<()> {
         }
     }
     if !wrote {
-        bail!(
-            "fake bench requires C logic for `{}` (no .c/.h files generated)",
-            rendered.label
-        );
+        bail!("fake bench requires C logic for `{label}` (no .c/.h files generated)");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load_component(root: &Path, rel_dir: &str) -> Vec<(PathBuf, String)> {
+        let dir = root.join(rel_dir);
+        let mut files = Vec::new();
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if matches!(path.extension().and_then(|e| e.to_str()), Some("c" | "h")) {
+                let text = fs::read_to_string(&path).unwrap();
+                files.push((path, text));
+            }
+        }
+        files
+    }
+
+    fn spawn_demo_fake() -> FakeBenchLink {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let bench = load_component(&root, "firmware/bench/components/plant");
+        let ctrl = load_component(&root, "firmware/controller/components/logic");
+        let tank = load_component(&root, "firmware/tank/components/logic");
+        let cistern = load_component(&root, "firmware/cistern/components/logic");
+        let sources: [(&str, &[(PathBuf, String)]); 4] = [
+            ("bench", &bench),
+            ("controller", &ctrl),
+            ("tank", &tank),
+            ("cistern", &cistern),
+        ];
+        FakeBenchLink::spawn_sources(&sources).unwrap()
+    }
+
+    fn read_event(link: &mut FakeBenchLink) -> Event {
+        let line = link
+            .read_line(Duration::from_secs(2))
+            .unwrap()
+            .expect("expected line from fake bench");
+        bench::parse_line(&line)
+            .unwrap()
+            .expect("expected @L event from fake bench")
+    }
+
+    #[test]
+    fn fake_bench_holds_time_across_driver_pauses() {
+        let mut link = spawn_demo_fake();
+
+        let t1 = loop {
+            if let Event::Plant { t, .. } = read_event(&mut link) {
+                break t;
+            }
+        };
+        assert_eq!(t1, 100);
+
+        // Pause longer than the old 10 ms timer; simulated time must stay at 100.
+        thread::sleep(Duration::from_millis(80));
+        link.write_line("@C {\"id\":1,\"cmd\":\"plant\",\"tank\":200,\"cistern\":800}\n")
+            .unwrap();
+        assert_eq!(
+            read_event(&mut link),
+            Event::Ack {
+                t: 100,
+                id: 1,
+                ok: true,
+            }
+        );
+
+        let t2 = loop {
+            if let Event::Plant { t, .. } = read_event(&mut link) {
+                break t;
+            }
+        };
+        assert_eq!(t2, 200);
+
+        // Mid-tick command before the closing plant line (as in drive_session).
+        let first_t3 = read_event(&mut link);
+        assert_eq!(first_t3.t_ms(), 300);
+        assert!(!matches!(first_t3, Event::Plant { .. }));
+
+        thread::sleep(Duration::from_millis(80));
+        link.write_line(
+            "@C {\"id\":2,\"cmd\":\"fault\",\"kind\":\"node_down\",\"node\":\"tank\",\"on\":true}\n",
+        )
+        .unwrap();
+
+        let mut saw_plant = false;
+        let mut saw_fault = false;
+        loop {
+            match read_event(&mut link) {
+                Event::Plant { t, .. } => {
+                    assert_eq!(t, 300);
+                    saw_plant = true;
+                }
+                Event::Fault { t, kind, .. } => {
+                    assert_eq!(t, 300);
+                    assert_eq!(kind, "node_down");
+                    saw_fault = true;
+                }
+                Event::Ack { t, id: 2, ok: true } => {
+                    assert_eq!(t, 300);
+                    assert!(saw_plant, "plant line must arrive before command ack");
+                    assert!(saw_fault, "fault line must arrive before command ack");
+                    break;
+                }
+                other => assert_eq!(other.t_ms(), 300, "unexpected tick before ack: {other:?}"),
+            }
+        }
+
+        let t4 = loop {
+            if let Event::Plant { t, .. } = read_event(&mut link) {
+                break t;
+            }
+        };
+        assert_eq!(t4, 400);
+    }
 }
