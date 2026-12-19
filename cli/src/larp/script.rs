@@ -402,7 +402,9 @@ pub fn resolve_node_layouts(
         // 1. Check demo fast-path if those exact variables exist in s0.
         if let Ok((state_var, outputs)) = node_layout(node)
             && mode_vars.contains(&state_var)
-            && outputs.iter().all(|(_, var)| s0.contains_key(var))
+            && outputs
+                .iter()
+                .all(|(_, var)| s0.get(var).is_some_and(|v| plain(v).is_ok()))
         {
             result.push(NodeLayout {
                 node: node.to_string(),
@@ -461,7 +463,7 @@ pub fn resolve_node_layouts(
                     let Some(value) = s0.get(&var) else {
                         continue;
                     };
-                    if var == "now_ms" || mode_vars.contains(&var) {
+                    if var == "now_ms" {
                         continue;
                     }
                     if plain(value).is_ok() {
@@ -1094,6 +1096,192 @@ mod tests {
             }]
         );
         assert_eq!(script.steps[1].expect["heater"]["state"], json!("On"));
+    }
+
+    #[test]
+    fn degrades_per_step_on_missing_args_and_non_plain_outputs() {
+        let ir = json!({
+            "modules": [
+                {
+                    "name": "evse",
+                    "declarations": [{
+                        "kind": "typedef",
+                        "name": "Output",
+                        "type": {
+                            "fields": {
+                                "fields": [
+                                    { "fieldName": "charge" },
+                                    { "fieldName": "lock" }
+                                ]
+                            }
+                        }
+                    }]
+                },
+                {
+                    "name": "controller",
+                    "declarations": [{
+                        "kind": "typedef",
+                        "name": "Output",
+                        "type": {
+                            "fields": {
+                                "fields": [{ "fieldName": "pump" }]
+                            }
+                        }
+                    }]
+                }
+            ]
+        });
+        let trace = Trace::from_json(&json!({
+            "#meta": { "status": "violation", "source": "s.qnt" },
+            "states": [
+                {
+                    "now_ms": 0,
+                    "evse": { "mode": { "tag": "Off" } },
+                    "charge": false,
+                    "lock": { "mode": { "tag": "Open" } }
+                },
+                {
+                    "mbt::actionTaken": "set_plant",
+                    "now_ms": 0,
+                    "evse": { "mode": { "tag": "Off" } },
+                    "charge": false,
+                    "lock": { "mode": { "tag": "Open" } }
+                },
+                {
+                    "mbt::actionTaken": "fault_on",
+                    "now_ms": 100,
+                    "evse": { "mode": { "tag": "Off" } },
+                    "charge": false,
+                    "lock": { "mode": { "tag": "Open" } }
+                },
+                {
+                    "mbt::actionTaken": "fault_off",
+                    "now_ms": 100,
+                    "evse": { "mode": { "tag": "Off" } },
+                    "charge": false,
+                    "lock": { "mode": { "tag": "Open" } }
+                },
+                {
+                    "mbt::actionTaken": "tick",
+                    "now_ms": 1100,
+                    "evse": { "mode": { "tag": "On" } },
+                    "charge": true,
+                    "lock": { "mode": { "tag": "Closed" } }
+                }
+            ]
+        }))
+        .unwrap();
+
+        let (script, notes) =
+            Script::build(&trace, &["evse"], Some(&ir), "s.qnt", "h", "safe").unwrap();
+        script.validate().unwrap();
+        assert_eq!(script.tick_ms, 1000);
+        assert_eq!(
+            script.unbound_actions,
+            vec![
+                UnboundAction {
+                    i: 1,
+                    action: "set_plant".into(),
+                },
+                UnboundAction {
+                    i: 2,
+                    action: "fault_on".into(),
+                },
+                UnboundAction {
+                    i: 3,
+                    action: "fault_off".into(),
+                },
+            ]
+        );
+        for step in &script.steps[..3] {
+            assert!(step.args.is_empty(), "{step:?}");
+        }
+        assert_eq!(
+            script.steps[3].expect["evse"],
+            *json!({"state": "On", "charge": true}).as_object().unwrap()
+        );
+        let joined = notes.join("\n");
+        assert!(joined.contains("output `lock` is not compared"), "{joined}");
+        assert!(joined.contains("step 1 `set_plant` is unbound"), "{joined}");
+        assert!(joined.contains("step 2 `fault_on` is unbound"), "{joined}");
+        assert!(joined.contains("step 3 `fault_off` is unbound"), "{joined}");
+
+        // A non-demo node named `controller` with a record `ctrl_pump` skips the demo fast-path.
+        let ctrl_record = Trace::from_json(&json!({
+            "#meta": { "status": "violation", "source": "s.qnt" },
+            "states": [
+                { "now_ms": 0, "ctrl": { "mode": { "tag": "Off" } }, "ctrl_pump": { "open": false } },
+                { "mbt::actionTaken": "tick", "now_ms": 100, "ctrl": { "mode": { "tag": "On" } }, "ctrl_pump": { "open": true } }
+            ]
+        }))
+        .unwrap();
+        let (ctrl_script, ctrl_notes) = Script::build(
+            &ctrl_record,
+            &["controller"],
+            Some(&ir),
+            "s.qnt",
+            "h",
+            "safe",
+        )
+        .unwrap();
+        assert_eq!(
+            ctrl_script.steps[0].expect["controller"],
+            *json!({"state": "On"}).as_object().unwrap()
+        );
+        assert!(
+            ctrl_notes
+                .iter()
+                .any(|n| n.contains("output `pump` is not compared")),
+            "{ctrl_notes:?}"
+        );
+
+        // A bound fault step that moves time still stops the whole script.
+        let moving_fault = Trace::from_json(&json!({
+            "#meta": { "status": "violation", "source": "s.qnt" },
+            "states": [
+                { "now_ms": 0 },
+                {
+                    "mbt::actionTaken": "fault_on",
+                    "mbt::nondetPicks": {
+                        "fault": {
+                            "tag": "Some",
+                            "value": { "tag": "StuckPump", "value": { "#tup": [] } }
+                        }
+                    },
+                    "now_ms": 100
+                },
+                { "mbt::actionTaken": "tick", "now_ms": 200 }
+            ]
+        }))
+        .unwrap();
+        let err = Script::from_trace(&moving_fault, &[], "s.qnt", "h", "safe")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("trace step 1"), "{err}");
+        let chain = format!(
+            "{:#}",
+            Script::from_trace(&moving_fault, &[], "s.qnt", "h", "safe").unwrap_err()
+        );
+        assert!(chain.contains("moves time from 0 to 100"), "{chain}");
+
+        // No-tick traces list each distinct action in first-seen order.
+        let multi_no_tick = Trace::from_json(&json!({
+            "#meta": { "status": "violation", "source": "s.qnt" },
+            "states": [
+                { "now_ms": 0 },
+                { "mbt::actionTaken": "step_a" },
+                { "mbt::actionTaken": "step_b" },
+                { "mbt::actionTaken": "step_a" }
+            ]
+        }))
+        .unwrap();
+        let err = Script::from_trace(&multi_no_tick, &[], "s.qnt", "h", "safe")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("`step_a` (first at step 1), `step_b` (first at step 2)"),
+            "{err}"
+        );
     }
 
     #[test]

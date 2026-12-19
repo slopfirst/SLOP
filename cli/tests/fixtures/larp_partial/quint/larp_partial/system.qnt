@@ -24,11 +24,12 @@ module system {
 
   // The room reacts to the heater, then the sensor sends the new temperature.
   action tick = {
+    val t = now_ms + TICK_MS
     val next_room = R::step(room, { heat: heat }).state
     val reading = if (fault) BROKEN_READING else next_room.temp
-    val r = H::step(heater, { temp: reading })
+    val r = H::step(heater, { now_ms: t, temp: reading })
     all {
-      now_ms' = now_ms + TICK_MS, room' = next_room, fault' = fault,
+      now_ms' = t, room' = next_room, fault' = fault,
       heater' = r.state, heat' = r.out.heat, vent' = { open: r.out.vent },
     }
   }

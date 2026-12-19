@@ -2,7 +2,7 @@
 module heater {
   type Mode = Off | Heating
   type State = { mode: Mode, temp: int }
-  type Input = { temp: int }
+  type Input = { now_ms: int, temp: int }
   type Output = { heat: bool, vent: bool }
 
   pure val TEMP_LOW = 18
