@@ -242,6 +242,20 @@ Show the draft to the user.
 Never post an issue or a pull request to the audited repo yourself.
 The user decides.
 
+## What the audit cost (optional)
+
+After the audit, ask the user to run
+`slop usage --round <round id> --target <owner/repo> --out out/usage.json`
+in the audited repo.
+The command reads their own agent logs.
+It prints tokens and an estimated cost at API list prices.
+When you start subagents, put this line first in each brief, so their usage is counted per audit:
+
+`SLOP-AUDIT-TRACE: <round id> | <owner/repo> | <role>`
+
+Keep `usage.json` local.
+Add only the totals to the stamp or the report.
+
 ## Honest limits
 
 - The check is against your model of the code, not against the code.
