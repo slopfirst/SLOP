@@ -70,6 +70,11 @@ pub fn run(args: &ProveArgs) -> Result<()> {
         (proofs, _) => proofs.as_deref(),
     };
     let mode = resolve_mode(args, settings.proofs.is_some(), toml_proofs)?;
+    crate::ledger::note_mode(match &mode {
+        VeilMode::Proofs(_) => "proofs",
+        VeilMode::Inductive => "inductive",
+        VeilMode::Synthesize => "synthesize",
+    });
     // From here on any error must not leave an old record that looks like this run's.
     crate::quint::remove_if_present(&project.root.join(PROOF_JSON))?;
     let mode = match mode {

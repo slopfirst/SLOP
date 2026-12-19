@@ -385,7 +385,7 @@ Every `slop` command appends one JSON line when it ends. It is on by default. A 
 {"type":"step","v":1,"command":"replay host","exit_code":3,"outcome":"no_verdict","verdict":"no_verdict","started_at":"2026-12-15T07:47:11.250Z","duration_ms":812,"slop_version":"0.1.0","run_id":"cc-1","node":"controller","target":"bdring/FluidNC"}
 ```
 
-- `command`: the subcommand path, for example `check` or `report sign`. Arguments, paths and file contents are never recorded.
+- `command`: the subcommand path, for example `check` or `report sign`, then the mode flags given, which change what the command does: `check --exhaustive`, `gen --check`, `prove --proofs`, `prove --inductive`, `prove --synthesize`, `trace --itf`. `prove` always records the mode it ran, also when it took it from `[prove] proofs` or the default. Only the flag name is recorded. Other arguments, flag values, paths and file contents are never recorded.
 - `outcome`: the exit code by the table above: `ok`, `fail`, `usage`, `no_verdict`, `child_error`.
 - `verdict`, `spec`, `invariant`, `node`: from the `--json` envelope when the command printed one. `verdict` is `null` otherwise.
 - `run_id`: `SLOP_RUN_ID`, or a new `adhoc-<UTC time>-<random>` per command. `target`: `SLOP_TARGET`, when set.

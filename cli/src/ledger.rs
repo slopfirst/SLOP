@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use clap::CommandFactory;
+use clap::parser::ValueSource;
 use serde_json::{Map, Value, json};
 
 /// A file to append to instead of the default layout, or `off` to write nothing.
@@ -29,6 +30,18 @@ pub const TARGET_VAR: &str = "SLOP_TARGET";
 
 /// Fields of the last `--json` envelope this process printed.
 static LAST_VERDICT: Mutex<Option<Map<String, Value>>> = Mutex::new(None);
+
+/// The mode a command resolved from its config when no mode flag picked it, see [`note_mode`].
+static RESOLVED_MODE: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// Called by a command that picks its mode from config when no flag is given (`prove`
+/// reads `[prove] proofs`), so the ledger records the job that ran, not only the flags typed.
+/// `mode` is the name of the flag that selects the same mode, without dashes.
+pub fn note_mode(mode: &'static str) {
+    if let Ok(mut m) = RESOLVED_MODE.lock() {
+        *m = Some(mode);
+    }
+}
 
 /// Called by `JsonVerdict::print`, so the ledger line carries the same verdict.
 pub fn note_verdict(envelope: &Value) {
@@ -59,8 +72,9 @@ impl Step {
             return;
         };
         let verdict = LAST_VERDICT.lock().ok().and_then(|mut v| v.take());
+        let mode = RESOLVED_MODE.lock().ok().and_then(|mut m| m.take());
         let line = step_line(
-            &command_path(env::args_os().collect()),
+            &with_mode(command_path(env::args_os().collect()), mode),
             exit_code,
             verdict.as_ref(),
             self.started,
@@ -213,7 +227,17 @@ pub fn outcome(exit_code: u8) -> &'static str {
     }
 }
 
-/// Subcommand path from the real argument list, for example `replay host` or `check`.
+/// Flags that change what a command does, not only how it prints. The ledger records
+/// their names when given, never their values.
+const MODE_FLAGS: &[(&str, &[&str])] = &[
+    ("check", &["exhaustive"]),
+    ("gen", &["check"]),
+    ("prove", &["proofs", "inductive", "synthesize"]),
+    ("trace", &["itf"]),
+];
+
+/// Subcommand path and the mode flags given, from the real argument list, for example
+/// `replay host`, `check` or `gen --check`.
 fn command_path(args: Vec<std::ffi::OsString>) -> String {
     let Ok(matches) = crate::Cli::command().try_get_matches_from(args) else {
         return "unknown".to_string();
@@ -225,9 +249,28 @@ fn command_path(args: Vec<std::ffi::OsString>) -> String {
         current = sub;
     }
     if names.is_empty() {
-        "slop".to_string()
-    } else {
-        names.join(" ")
+        return "slop".to_string();
+    }
+    let path = names.join(" ");
+    let modes = MODE_FLAGS
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map_or(&[][..], |(_, flags)| *flags);
+    for flag in modes {
+        if current.value_source(flag) == Some(ValueSource::CommandLine) {
+            names.push(format!("--{flag}"));
+        }
+    }
+    names.join(" ")
+}
+
+/// Adds `--<mode>` to `path` unless the flag was already typed.
+fn with_mode(path: String, mode: Option<&str>) -> String {
+    match mode {
+        Some(m) if !path.split(' ').any(|w| w.strip_prefix("--") == Some(m)) => {
+            format!("{path} --{m}")
+        }
+        _ => path,
     }
 }
 
@@ -306,6 +349,70 @@ mod tests {
         assert_eq!(v["run_id"], "r1");
         assert!(v.get("target").is_none());
         assert!(!line.contains('\n'));
+    }
+
+    fn path_of(args: &[&str]) -> String {
+        command_path(
+            std::iter::once("slop")
+                .chain(args.iter().copied())
+                .map(Into::into)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn command_keeps_mode_flags_and_drops_values() {
+        assert_eq!(path_of(&["gen"]), "gen");
+        assert_eq!(path_of(&["gen", "--check", "--json"]), "gen --check");
+        assert_eq!(path_of(&["gen", "--node", "pump"]), "gen");
+        assert_eq!(path_of(&["check", "--exhaustive"]), "check --exhaustive");
+        assert_eq!(path_of(&["check", "--verify", "-v"]), "check --exhaustive");
+        assert_eq!(path_of(&["--spec", "s.qnt", "check", "--json"]), "check");
+        assert_eq!(
+            path_of(&["trace", "--itf", "/home/a/t.itf.json"]),
+            "trace --itf"
+        );
+        assert_eq!(path_of(&["trace", "--out", "/home/a/t.itf.json"]), "trace");
+        assert_eq!(path_of(&["prove", "--inductive"]), "prove --inductive");
+        assert_eq!(path_of(&["prove", "--proofs", "p.lean"]), "prove --proofs");
+        assert_eq!(path_of(&["prove", "--synthesize"]), "prove --synthesize");
+        assert_eq!(
+            path_of(&["replay", "host", "t.json", "--node", "n"]),
+            "replay host"
+        );
+        assert_eq!(path_of(&["report", "sign", "--node", "n"]), "report sign");
+        assert_eq!(path_of(&["nope"]), "unknown");
+    }
+
+    #[test]
+    fn command_records_a_mode_resolved_from_config() {
+        // `slop prove` with `[prove] proofs` in slop.toml runs the Lean check.
+        assert_eq!(with_mode("prove".into(), Some("proofs")), "prove --proofs");
+        assert_eq!(
+            with_mode("prove".into(), Some("inductive")),
+            "prove --inductive"
+        );
+        // A typed flag is not repeated.
+        assert_eq!(
+            with_mode("prove --inductive".into(), Some("inductive")),
+            "prove --inductive"
+        );
+        assert_eq!(with_mode("gen".into(), None), "gen");
+    }
+
+    #[test]
+    fn mode_flags_exist() {
+        let cli = crate::Cli::command();
+        for (path, flags) in MODE_FLAGS {
+            let sub = cli.find_subcommand(path).expect(path);
+            for flag in *flags {
+                assert!(
+                    sub.get_arguments()
+                        .any(|a| a.get_id() == *flag && a.get_long() == Some(*flag)),
+                    "{path} --{flag}"
+                );
+            }
+        }
     }
 
     #[test]
