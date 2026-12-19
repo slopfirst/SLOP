@@ -365,6 +365,7 @@ mod tests {
         assert_eq!(path_of(&["gen"]), "gen");
         assert_eq!(path_of(&["gen", "--check", "--json"]), "gen --check");
         assert_eq!(path_of(&["gen", "--node", "pump"]), "gen");
+        assert_eq!(path_of(&["check", "--exhaustive"]), "check --exhaustive");
         assert_eq!(path_of(&["check", "--verify", "-v"]), "check --exhaustive");
         assert_eq!(path_of(&["--spec", "s.qnt", "check", "--json"]), "check");
         assert_eq!(
@@ -374,6 +375,7 @@ mod tests {
         assert_eq!(path_of(&["trace", "--out", "/home/a/t.itf.json"]), "trace");
         assert_eq!(path_of(&["prove", "--inductive"]), "prove --inductive");
         assert_eq!(path_of(&["prove", "--proofs", "p.lean"]), "prove --proofs");
+        assert_eq!(path_of(&["prove", "--synthesize"]), "prove --synthesize");
         assert_eq!(
             path_of(&["replay", "host", "t.json", "--node", "n"]),
             "replay host"

@@ -116,6 +116,53 @@ fn command_tells_gen_from_gen_check() {
 }
 
 #[test]
+fn prove_records_mode_from_config_and_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = dir.path().join("runs.jsonl");
+    let missing_quint = dir.path().join("no-quint");
+    fs::write(dir.path().join("s.qnt"), "module s {}\n").unwrap();
+    let base = "spec = \"s.qnt\"\ninvariant = \"safe\"\n\n[[node]]\nname = \"n\"\nid = 1\ntarget = \"esp32c3\"\nlang = \"c\"\nproject = \"fw\"\n";
+    let default_cfg = dir.path().join("default.toml");
+    let proofs_cfg = dir.path().join("proofs.toml");
+    fs::write(&default_cfg, base).unwrap();
+    fs::write(
+        &proofs_cfg,
+        format!("{base}\n[prove]\nproofs = \"missing.lean\"\n"),
+    )
+    .unwrap();
+
+    for (cfg, args) in [
+        (&proofs_cfg, &["prove"][..]),
+        (&proofs_cfg, &["prove", "--inductive"][..]),
+        (&default_cfg, &["prove"][..]),
+        (&default_cfg, &["prove", "--synthesize"][..]),
+    ] {
+        Command::new(env!("CARGO_BIN_EXE_slop"))
+            .args(["--config", cfg.to_str().unwrap()])
+            .args(args)
+            .env("QUINT", &missing_quint)
+            .env("SLOP_RUN_LEDGER", &ledger)
+            .output()
+            .unwrap();
+    }
+
+    let entries = lines(&ledger);
+    let commands: Vec<&str> = entries
+        .iter()
+        .map(|l| l["command"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            "prove --proofs",
+            "prove --inductive",
+            "prove --inductive",
+            "prove --synthesize",
+        ]
+    );
+}
+
+#[test]
 fn on_by_default_one_object_per_run() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("runs");
