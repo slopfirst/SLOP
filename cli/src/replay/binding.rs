@@ -453,25 +453,53 @@ fn lacks(trace: &Trace, name: &str, leaves: &[Leaf]) -> Option<Vec<String>> {
     let mut lacks = None;
     for state in &trace.states {
         let value = state.get(name)?;
+        if !is_record(value) {
+            return None;
+        }
         let mut missing = Vec::new();
         for leaf in leaves {
-            let mut field = Some(value);
-            for part in leaf.path.split('.') {
-                field = field.and_then(|v| v.get(part));
-            }
-            match field {
-                None => missing.push(leaf.path.clone()),
-                Some(_) => {
-                    fit(value, &leaf.path, &leaf.kind).ok()?;
+            let parts: Vec<&str> = leaf.path.split('.').collect();
+            let mut cur = value;
+            let mut found = true;
+            for part in &parts[..parts.len() - 1] {
+                match cur.get(*part) {
+                    None => {
+                        found = false;
+                        break;
+                    }
+                    Some(next) if is_record(next) => cur = next,
+                    // A non-record parent is a type change, not a missing field.
+                    Some(_) => return None,
                 }
             }
+            if !found || cur.get(parts[parts.len() - 1]).is_none() {
+                missing.push(leaf.path.clone());
+            } else {
+                fit(value, &leaf.path, &leaf.kind).ok()?;
+            }
         }
-        if missing.len() == leaves.len() || lacks.as_ref().is_some_and(|m| *m != missing) {
+        if missing.is_empty()
+            || missing.len() == leaves.len()
+            || lacks.as_ref().is_some_and(|m| *m != missing)
+        {
             return None;
         }
         lacks = Some(missing);
     }
     lacks
+}
+
+/// Whether `value` is an ITF record, not a scalar or tagged ITF value.
+fn is_record(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    let tagged = ["#bigint", "#set", "#tup", "#map"]
+        .iter()
+        .any(|key| obj.contains_key(*key));
+    let variant =
+        obj.len() == 2 && obj.get("tag").is_some_and(Value::is_string) && obj.contains_key("value");
+    !tagged && !variant
 }
 
 /// `tank_node`, `tank_state` and `tank` all name node `tank`.
@@ -708,6 +736,8 @@ struct Def {
 /// definition in another module never captures a call.
 #[derive(Default)]
 struct SystemIr {
+    /// The top-level module of the system spec (last in Quint IR).
+    main: String,
     defs: Vec<Def>,
     own: BTreeMap<(String, String), usize>,
     wildcard: BTreeMap<String, Vec<String>>,
@@ -778,6 +808,11 @@ impl SystemIr {
             .context("the system IR has no modules")?;
 
         let mut this = Self {
+            main: modules
+                .last()
+                .and_then(|m| m["name"].as_str())
+                .unwrap_or_default()
+                .to_string(),
             defs: Vec::new(),
             own: BTreeMap::new(),
             wildcard: BTreeMap::new(),
@@ -883,6 +918,29 @@ impl SystemIr {
                 .is_some_and(|target| target == node)
     }
 
+    fn find_action(&self, start: &str, action: &str) -> Option<(&str, &Value)> {
+        let mut seen = BTreeSet::new();
+        let mut queue = vec![start];
+        while let Some(module) = queue.pop() {
+            if !seen.insert(module) {
+                continue;
+            }
+            if let Some((m, _, body)) = self
+                .actions
+                .iter()
+                .find(|(m, name, _)| m == module && name == action)
+            {
+                return Some((m.as_str(), body));
+            }
+            if let Some(imports) = self.wildcard.get(module) {
+                for target in imports.iter().rev() {
+                    queue.push(target.as_str());
+                }
+            }
+        }
+        None
+    }
+
     /// Why the system spec may give `var`, the node state, values that the
     /// harness does not: it starts the node from the module's `init` and
     /// changes it only in the module's `step`, on the actions where `steps`
@@ -896,7 +954,7 @@ impl SystemIr {
         taken: &BTreeSet<&str>,
         steps: impl Fn(&str) -> bool,
     ) -> Option<String> {
-        let Some(module) = self
+        let Some(decl_module) = self
             .var_types
             .iter()
             .find(|(module, name, ty)| {
@@ -906,11 +964,13 @@ impl SystemIr {
         else {
             return Some(format!("the system spec does not declare `{var}`"));
         };
+        let entry = if self.main.is_empty() {
+            decl_module
+        } else {
+            self.main.as_str()
+        };
         let writes = |action: &str| {
-            let (_, _, body) = self
-                .actions
-                .iter()
-                .find(|(m, name, _)| m == module && name == action)?;
+            let (action_module, body) = self.find_action(entry, action)?;
             let mut writes = Writes::default();
             let mut walk = WriteWalk {
                 node,
@@ -919,13 +979,13 @@ impl SystemIr {
                 scope: Vec::new(),
                 writes: &mut writes,
             };
-            self.walk_writes(module, body, &mut walk);
+            self.walk_writes(action_module, body, &mut walk);
             Some(writes)
         };
         let bare = format!("`{var}`");
         let stepped = format!("`<alias>::step({var}, ...).state`");
         match writes("init") {
-            None => return Some(format!("module `{module}` has no action `init`")),
+            None => return Some(format!("module `{entry}` has no action `init`")),
             Some(w) if w.init && !w.kept && !w.stepped && !w.other => {}
             Some(_) => {
                 return Some(format!(
@@ -936,7 +996,7 @@ impl SystemIr {
         }
         for action in taken.iter().filter(|action| **action != "init") {
             let Some(w) = writes(action) else {
-                return Some(format!("module `{module}` has no action `{action}`"));
+                return Some(format!("module `{entry}` has no action `{action}`"));
             };
             if w.init || w.other {
                 return Some(format!(
@@ -955,6 +1015,18 @@ impl SystemIr {
                 return Some(format!(
                     "action `{action}` sets `{var}'` to {stepped}, but replay does not step \
                      the logic there"
+                ));
+            }
+            if steps(action) && !w.stepped {
+                return Some(format!(
+                    "action `{action}` does not set `{var}'` to {stepped}, while the logic \
+                     steps there"
+                ));
+            }
+            if !steps(action) && !w.kept {
+                return Some(format!(
+                    "action `{action}` does not keep `{var}'` equal to {bare}, while replay \
+                     does not step the logic there"
                 ));
             }
         }
@@ -1654,6 +1726,7 @@ mod tests {
             vars: BTreeSet::new(),
             var_types: Vec::new(),
             actions: Vec::new(),
+            ..SystemIr::default()
         };
         assert_eq!(ir.resolve("system", "helper"), Some(1));
         // A module that does not define or import `helper` finds nothing.
@@ -1694,6 +1767,7 @@ mod tests {
             vars: BTreeSet::new(),
             var_types: Vec::new(),
             actions: vec![("system".into(), "step".into(), action)],
+            ..SystemIr::default()
         };
         let calls = |action: Value| ir(action).scan("node").actions["step"];
         assert!(calls(serde_json::json!({ "kind": "name", "name": "tick" })));
@@ -1773,6 +1847,7 @@ mod tests {
             vars: BTreeSet::new(),
             var_types: Vec::new(),
             actions: Vec::new(),
+            ..SystemIr::default()
         };
 
         assert_eq!(ir.pure_val_literal("system", "FLAG"), Some(Val::Bool(true)));
@@ -1880,6 +1955,85 @@ mod tests {
         }
         let why = check(init(), via_val(step(name("n")), assign(name("n")))).unwrap();
         assert!(why.contains("keeps"), "{why}");
+        // An action with no recognized write to `n'` fails closed.
+        let why = check(init(), json!({ "kind": "bool", "value": true })).unwrap();
+        assert!(why.contains("does not set `n'`"), "{why}");
+        let ir = SystemIr {
+            main: "system".into(),
+            wildcard: BTreeMap::from([("system".into(), vec!["common".into()])]),
+            aliases: BTreeMap::from([
+                (("system".into(), "H".into()), "node".into()),
+                (("common".into(), "H".into()), "node".into()),
+            ]),
+            var_types: vec![("common".into(), "n".into(), "H::State".into())],
+            actions: vec![
+                ("system".into(), "init".into(), init()),
+                ("system".into(), "tick".into(), stepped()),
+                ("common".into(), "idle".into(), assign(name("n"))),
+                (
+                    "common".into(),
+                    "noop".into(),
+                    json!({ "kind": "bool", "value": true }),
+                ),
+            ],
+            ..SystemIr::default()
+        };
+        assert_eq!(
+            ir.other_write("node", "n", &BTreeSet::from(["tick", "idle"]), |a| a
+                == "tick"),
+            None
+        );
+        let why = ir
+            .other_write("node", "n", &BTreeSet::from(["noop"]), |a| a == "tick")
+            .unwrap();
+        assert!(why.contains("does not keep `n'`"), "{why}");
+    }
+
+    #[test]
+    fn lacks_rejects_a_non_record_parent_for_nested_fields() {
+        let trace = |cfg: Value| Trace {
+            source: None,
+            violation: false,
+            states: vec![
+                serde_json::json!({
+                    "n": {
+                        "mode": {"tag": "Off", "value": {"#tup": []}},
+                        "cfg": cfg,
+                    }
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ],
+        };
+        let leaves = vec![
+            leaf("mode", LeafType::Enum(vec!["Off".into()])),
+            leaf("cfg.a", LeafType::Int),
+            leaf("cfg.b", LeafType::Int),
+        ];
+        // A nested record that lacks `b` reports `cfg.b` as missing.
+        assert_eq!(
+            lacks(
+                &trace(serde_json::json!({"a": {"#bigint": "1"}})),
+                "n",
+                &leaves
+            ),
+            Some(vec!["cfg.b".to_string()])
+        );
+        // A scalar or variant where a nested record is expected is a type conflict.
+        assert_eq!(
+            lacks(&trace(serde_json::json!({"#bigint": "1"})), "n", &leaves),
+            None
+        );
+        assert_eq!(
+            lacks(
+                &trace(serde_json::json!({"tag": "A", "value": {"#tup": []}})),
+                "n",
+                &leaves
+            ),
+            None
+        );
+        assert_eq!(lacks(&trace(serde_json::json!(true)), "n", &leaves), None);
     }
 
     fn power_states(node: &str) -> Vec<State> {
