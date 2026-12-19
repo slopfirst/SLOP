@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::env;
 use std::error::Error;
 use std::ffi::OsString;
@@ -90,11 +90,11 @@ pub struct Quint {
     memo: Mutex<Memo>,
 }
 
-/// What this run already asked Quint. A spec does not change during one run.
+/// What this run already asked Quint, keyed by canonical path and spec hash.
 #[derive(Default)]
 struct Memo {
-    typechecked: HashSet<PathBuf>,
-    parsed: HashMap<PathBuf, (String, String)>,
+    typechecked: HashMap<PathBuf, String>,
+    parsed: HashMap<PathBuf, (String, (String, String))>,
 }
 
 impl Quint {
@@ -123,22 +123,41 @@ impl Quint {
         })
     }
 
-    /// Like `typecheck`, but asks Quint once per spec in this run.
+    /// Canonical path and content hash of `spec` and its imports, or `None` if
+    /// any file cannot be read (so Quint runs uncached and reports the error).
+    fn memo_key(&self, spec: &Path) -> Option<(PathBuf, String)> {
+        let path = self.root.join(spec).canonicalize().ok()?;
+        let files = crate::build::spec_files(&self.root, &path).ok()?;
+        Some((path, crate::build::listing_sha256(&files)))
+    }
+
+    fn memo(&self) -> std::sync::MutexGuard<'_, Memo> {
+        self.memo.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Like `typecheck`, but asks Quint once per spec state in this run.
     pub fn typecheck_once(&self, spec: &Path) -> Result<()> {
-        let key = self.root.join(spec);
-        if self.memo.lock().unwrap().typechecked.contains(&key) {
+        let key = self.memo_key(spec);
+        if let Some((path, hash)) = &key
+            && self.memo().typechecked.get(path) == Some(hash)
+        {
             return Ok(());
         }
         self.typecheck(spec, false)?;
-        self.memo.lock().unwrap().typechecked.insert(key);
+        if let Some((path, hash)) = key {
+            self.memo().typechecked.insert(path, hash);
+        }
         Ok(())
     }
 
-    /// The IR and the source map of `spec` as JSON text. Asks Quint once per spec in this run.
+    /// The IR and the source map of `spec` as JSON text. Asks Quint once per spec state in this run.
     pub fn parse_texts(&self, spec: &Path) -> Result<(String, String)> {
-        let key = self.root.join(spec);
-        if let Some(hit) = self.memo.lock().unwrap().parsed.get(&key) {
-            return Ok(hit.clone());
+        let key = self.memo_key(spec);
+        if let Some((path, hash)) = &key
+            && let Some((cached_hash, texts)) = self.memo().parsed.get(path)
+            && cached_hash == hash
+        {
+            return Ok(texts.clone());
         }
         // A fresh private folder, removed on drop: a shared path could be planted.
         let scratch = tempfile::tempdir().context("cannot create a temporary folder")?;
@@ -149,7 +168,9 @@ impl Quint {
             fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
         };
         let texts = (read(&ir_path)?, read(&map_path)?);
-        self.memo.lock().unwrap().parsed.insert(key, texts.clone());
+        if let Some((path, hash)) = key {
+            self.memo().parsed.insert(path, (hash, texts.clone()));
+        }
         Ok(texts)
     }
 
@@ -934,5 +955,121 @@ mod tests {
         assert!(!has_tests(
             "module m {\n  // run ignoredCommentTest = init\n  val safe = true\n}"
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn memo_normalizes_paths_and_invalidates_on_spec_or_import_edit() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _serial = crate::proc::CANCEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let log = root.join("calls.log");
+        let fail_flag = root.join("fail");
+        let fake_quint = root.join("fake-quint");
+        fs::write(
+            &fake_quint,
+            format!(
+                "#!/bin/sh\n\
+                 echo \"$1\" >> '{}'\n\
+                 if [ -f '{}' ]; then exit 1; fi\n\
+                 if [ \"$1\" = \"parse\" ]; then\n\
+                   out=\"\"\n\
+                   map=\"\"\n\
+                   spec=\"\"\n\
+                   for arg in \"$@\"; do\n\
+                     case \"$arg\" in\n\
+                       --out=*) out=\"${{arg#--out=}}\" ;;\n\
+                       --source-map=*) map=\"${{arg#--source-map=}}\" ;;\n\
+                       parse) ;;\n\
+                       *) spec=\"$arg\" ;;\n\
+                     esac\n\
+                   done\n\
+                   cat \"$spec\" > \"$out\"\n\
+                   cat \"$(dirname \"$spec\")/dep.qnt\" > \"$map\"\n\
+                 fi\n",
+                log.display(),
+                fail_flag.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&fake_quint, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let dep = root.join("quint/dep.qnt");
+        let spec_abs = root.join("quint/sys.qnt");
+        fs::create_dir_all(spec_abs.parent().unwrap()).unwrap();
+        fs::write(&dep, "module dep { pure val v = 1 }\n").unwrap();
+        fs::write(
+            &spec_abs,
+            "module sys {\n  import dep as D from \"./dep\"\n}\n",
+        )
+        .unwrap();
+
+        let quint = Quint {
+            program: fake_quint,
+            root: root.to_path_buf(),
+            quiet_stdout: false,
+            memo: Mutex::default(),
+        };
+        let rel = Path::new("quint/sys.qnt");
+        let dot_rel = Path::new("./quint/sys.qnt");
+        let canonical = spec_abs.canonicalize().unwrap();
+        let calls = || {
+            fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+
+        // Failed typecheck is not memoized.
+        fs::write(&fail_flag, "").unwrap();
+        assert!(quint.typecheck_once(rel).is_err());
+        fs::remove_file(&fail_flag).unwrap();
+        quint.typecheck_once(rel).unwrap();
+        assert_eq!(calls(), vec!["typecheck", "typecheck"]);
+
+        // Relative, dot-relative, and canonical absolute paths share one memo entry.
+        quint.typecheck_once(dot_rel).unwrap();
+        quint.typecheck_once(&canonical).unwrap();
+        let first = quint.parse_texts(rel).unwrap();
+        assert_eq!(quint.parse_texts(dot_rel).unwrap(), first);
+        assert_eq!(quint.parse_texts(&canonical).unwrap(), first);
+        assert_eq!(calls(), vec!["typecheck", "typecheck", "parse"]);
+
+        // Editing the spec invalidates both typecheck and parse memos.
+        fs::write(
+            &spec_abs,
+            "module sys {\n  import dep as D from \"./dep\"\n  pure val x = 2\n}\n",
+        )
+        .unwrap();
+        quint.typecheck_once(rel).unwrap();
+        let second = quint.parse_texts(rel).unwrap();
+        assert_ne!(second.0, first.0);
+        assert_eq!(
+            calls(),
+            vec!["typecheck", "typecheck", "parse", "typecheck", "parse"]
+        );
+
+        // Editing an imported file also invalidates both memos.
+        fs::write(&dep, "module dep { pure val v = 2 }\n").unwrap();
+        quint.typecheck_once(rel).unwrap();
+        let third = quint.parse_texts(rel).unwrap();
+        assert_ne!(third.1, second.1);
+        assert_eq!(
+            calls(),
+            vec![
+                "typecheck",
+                "typecheck",
+                "parse",
+                "typecheck",
+                "parse",
+                "typecheck",
+                "parse"
+            ]
+        );
     }
 }
