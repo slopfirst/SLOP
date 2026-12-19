@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Tests of the parts that changed against origin/main. There is no cloud CI: see AGENTS.md.
+# Fast local checks for parts changed against origin/main. Full CI runs in .github/workflows/ci.yml; see AGENTS.md.
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 fail=0
 skip() { echo "skip: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
+
+git_common=$(cd "$(git rev-parse --git-common-dir)" && pwd)
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$git_common/slop-target}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}"
+cache_dir="$git_common/slop-hook-cache"
+mkdir -p "$cache_dir"
 
 if base=$(git merge-base HEAD origin/main 2>/dev/null); then
   changed=$(git diff --name-only "$base" HEAD)
@@ -16,19 +22,148 @@ fi
 [ -n "$changed" ] || exit 0
 has() { printf '%s\n' "$changed" | grep -Eq "$1"; }
 
+hash_stdin() {
+  if command -v shasum >/dev/null; then
+    shasum -a 256 | awk '{print $1}'
+  elif command -v sha256sum >/dev/null; then
+    sha256sum | awk '{print $1}'
+  else
+    python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
+  fi
+}
+
+tree_key() {
+  local tag=$1
+  local extra=$2
+  shift 2
+  {
+    printf 'v1\n%s\n%s\n' "$tag" "$extra"
+    local p
+    for p in "$@"; do
+      printf '%s=%s\n' "$p" "$(git rev-parse "HEAD:$p" 2>/dev/null || echo missing)"
+    done
+  } | hash_stdin
+}
+
+cache_hit() {
+  [ -z "${SLOP_NO_HOOK_CACHE:-}" ] && [ -f "$cache_dir/$1-$2" ]
+}
+
+cache_mark() {
+  : > "$cache_dir/$1-$2"
+}
+
 find_slop() {
-  for p in target/debug/slop target/release/slop; do
+  for p in "$CARGO_TARGET_DIR/debug/slop" "$CARGO_TARGET_DIR/release/slop" target/debug/slop target/release/slop; do
     [ -x "$p" ] && { echo "$p"; return; }
   done
   command -v slop
+}
+
+find_quint() {
+  for p in "${QUINT:-}" node_modules/.bin/quint "$git_common/../node_modules/.bin/quint"; do
+    [ -n "$p" ] && [ -x "$p" ] && { echo "$p"; return; }
+  done
+  command -v quint
+}
+
+quint=$(find_quint)
+[ -n "$quint" ] && export QUINT="$quint"
+
+select_rust_tests() {
+  local all=0
+  local bins=()
+  local f name
+  while IFS= read -r f; do
+    case "$f" in
+      cli/src/build.rs|cli/src/emu.rs|cli/src/hw.rs) bins+=(core) ;;
+      cli/src/config.rs) bins+=(core check gen trace devices prove) ;;
+      cli/src/devices.rs) bins+=(devices) ;;
+      cli/src/exit.rs) bins+=(core check prove json ledger) ;;
+      cli/src/generate/dot.rs) bins+=(diagrams gen) ;;
+      cli/src/generate/rust.rs) bins+=(rust_gen gen) ;;
+      cli/src/generate/*) bins+=(gen diagrams json replay) ;;
+      cli/src/json_out.rs) bins+=(json check trace gen) ;;
+      cli/src/larp/script.rs|cli/src/larp/itf.rs) bins+=(larp_script larp trace) ;;
+      cli/src/larp/*) bins+=(larp larp_script) ;;
+      cli/src/ledger.rs) bins+=(ledger) ;;
+      cli/src/mcp/*) bins+=(mcp) ;;
+      cli/src/ota.rs|firmware/common/slop_ota/*) bins+=(ota) ;;
+      cli/src/proc.rs) bins+=(mcp larp check) ;;
+      cli/src/prove.rs) bins+=(prove) ;;
+      cli/src/quint.rs) bins+=(check gen trace diagrams replay json) ;;
+      cli/src/replay/*) bins+=(replay rust_gen larp json) ;;
+      cli/src/report.rs) bins+=(report mcp) ;;
+      cli/src/usage/*) bins+=(usage) ;;
+      cli/tests/*.rs)
+        name=$(basename "$f" .rs)
+        bins+=("$name")
+        ;;
+      cli/src/main.rs|Cargo.toml|Cargo.lock|cli/Cargo.toml|cli/tests/common/*|cli/tests/fixtures/*)
+        all=1
+        ;;
+      cli/*)
+        all=1
+        ;;
+    esac
+  done <<< "$changed"
+
+  if [ "$all" -eq 1 ]; then
+    echo "ALL"
+    return
+  fi
+  if [ "${#bins[@]}" -eq 0 ]; then
+    echo "BINS_ONLY"
+    return
+  fi
+  printf '%s\n' "${bins[@]}" | sort -u | paste -sd ' ' -
 }
 
 if has '^(cli/|Cargo\.(toml|lock)$|firmware/common/slop_ota/)'; then
   if [ ! -f Cargo.toml ]; then skip "cargo: no Cargo.toml yet"
   elif ! command -v cargo >/dev/null; then skip "cargo: cargo not found"
   else
-    cargo clippy --all-targets -- -D warnings || bad "cargo clippy"
-    cargo test || bad "cargo test"
+    selected=$(select_rust_tests)
+    rustc_ver=$(rustc -V 2>/dev/null || echo unknown)
+    quint_ver=$({ [ -n "$quint" ] && "$quint" --version 2>/dev/null; } || echo none)
+    rust_key=$(tree_key rust "$rustc_ver|$quint_ver|$selected" cli Cargo.toml Cargo.lock firmware/common/slop_ota slop.toml quint)
+    if cache_hit rust "$rust_key"; then
+      echo "cached: rust (${rust_key:0:12})"
+    else
+      rust_ok=1
+      cargo clippy --all-targets -- -D warnings || { bad "cargo clippy"; rust_ok=0; }
+      if [ "$selected" = "ALL" ]; then
+        echo "rust tests: all fast binaries (full suite runs in CI)"
+        test_args=(--bins)
+        for tf in cli/tests/*.rs; do
+          tname=$(basename "$tf" .rs)
+          [ "$tname" = "larp_script" ] && continue
+          test_args+=(--test "$tname")
+        done
+        cargo test "${test_args[@]}" -- --test-threads=2 || { bad "cargo test"; rust_ok=0; }
+        cargo test --test larp_script -- --skip trace_writes_itf_and_larp_script_matching_committed_v1 --test-threads=2 || { bad "cargo test larp_script"; rust_ok=0; }
+      elif [ "$selected" = "BINS_ONLY" ]; then
+        echo "rust tests: --bins (full suite runs in CI)"
+        cargo test --bins -- --test-threads=2 || { bad "cargo test"; rust_ok=0; }
+      else
+        test_args=(--bins)
+        run_larp_script=0
+        for tname in $selected; do
+          [ -f "cli/tests/$tname.rs" ] || continue
+          if [ "$tname" = "larp_script" ]; then
+            run_larp_script=1
+          else
+            test_args+=(--test "$tname")
+          fi
+        done
+        echo "rust tests: ${test_args[*]}$([ "$run_larp_script" -eq 1 ] && echo ' --test larp_script(fast)') (full suite runs in CI)"
+        cargo test "${test_args[@]}" -- --test-threads=2 || { bad "cargo test"; rust_ok=0; }
+        if [ "$run_larp_script" -eq 1 ]; then
+          cargo test --test larp_script -- --skip trace_writes_itf_and_larp_script_matching_committed_v1 --test-threads=2 || { bad "cargo test larp_script"; rust_ok=0; }
+        fi
+      fi
+      [ "$rust_ok" -eq 1 ] && cache_mark rust "$rust_key"
+    fi
   fi
 fi
 
@@ -37,14 +172,34 @@ for pkg in app; do
   if [ ! -f "$pkg/package.json" ]; then continue
   elif [ ! -d "$pkg/node_modules" ]; then skip "$pkg: run pnpm install"
   else
-    pnpm --filter "$pkg" run --if-present typecheck || bad "$pkg typecheck"
-    pnpm --filter "$pkg" run --if-present test || bad "$pkg test"
+    node_ver=$(node -v 2>/dev/null || echo unknown)
+    app_key=$(tree_key "$pkg" "$node_ver" "$pkg" package.json pnpm-lock.yaml pnpm-workspace.yaml)
+    if cache_hit "$pkg" "$app_key"; then
+      echo "cached: $pkg (${app_key:0:12})"
+    else
+      app_ok=1
+      pnpm --filter "$pkg" run --if-present typecheck || { bad "$pkg typecheck"; app_ok=0; }
+      pnpm --filter "$pkg" run --if-present test || { bad "$pkg test"; app_ok=0; }
+      [ "$app_ok" -eq 1 ] && cache_mark "$pkg" "$app_key"
+    fi
   fi
 done
 
-if has '^(app-skills/|cli/src/mcp/)'; then
-  if [ ! -x node_modules/.bin/quint ]; then skip "app-skills: run pnpm install"
-  else node --test app-skills/validate.test.mjs || bad "app-skills"
+if has '^(app-skills/|cli/src/mcp/|\.claude-plugin/|\.mcp\.json$)'; then
+  if [ -z "$quint" ]; then skip "app-skills: run pnpm install"
+  else
+    node_ver=$(node -v 2>/dev/null || echo unknown)
+    quint_ver=$("$quint" --version 2>/dev/null || echo unknown)
+    skills_key=$(tree_key app-skills "$node_ver|$quint_ver" app-skills cli/src/mcp .claude-plugin .mcp.json)
+    if cache_hit app-skills "$skills_key"; then
+      echo "cached: app-skills (${skills_key:0:12})"
+    else
+      if node --test app-skills/validate.test.mjs; then
+        cache_mark app-skills "$skills_key"
+      else
+        bad "app-skills"
+      fi
+    fi
   fi
 fi
 
@@ -53,8 +208,18 @@ if has '^(quint/|slop\.toml$)'; then
   if [ ! -f slop.toml ]; then skip "slop check: no slop.toml yet"
   elif [ -z "$slop" ]; then skip "slop check: build slop first (cargo build)"
   else
-    echo "slop check with $slop"
-    "$slop" check || bad "slop check"
+    quint_ver=$({ [ -n "$quint" ] && "$quint" --version 2>/dev/null; } || echo unknown)
+    quint_key=$(tree_key quint "$quint_ver" quint slop.toml)
+    if cache_hit quint "$quint_key"; then
+      echo "cached: slop check (${quint_key:0:12})"
+    else
+      echo "slop check with $slop"
+      if "$slop" check; then
+        cache_mark quint "$quint_key"
+      else
+        bad "slop check"
+      fi
+    fi
   fi
 fi
 

@@ -87,7 +87,8 @@ package.json           pnpm workspace root (with pnpm-workspace.yaml): Quint and
 .agents/skills/        Skills for agents that work on this repo. Source of truth.
 .claude/skills         Symlink to .agents/skills.
 CLAUDE.md              Symlink to AGENTS.md.
-.githooks/             pre-commit and pre-push checks. There is no cloud CI.
+.github/workflows/     GitHub Actions CI workflow (`ci.yml`).
+.githooks/             Fast local pre-commit and pre-push checks.
 app/                   Web app (chat, diagrams, code view, live log, devices) and its backend.
 quint/                 Quint specs, one folder per system, and trace fixtures.
 app-skills/            Skills and data for the agents that run the pipeline inside the app.
@@ -833,7 +834,7 @@ The page shows green only when every check passes. A check that cannot run, for 
 2. **Assign.** Assign an issue to the person who works on it, and a pull request to its author.
    An issue with no assignee is an open idea, question or problem. Anyone can take it: assign yourself first.
 3. **One issue per pull request.** Keep the diff small. Put `Closes #<n>` in the body.
-4. **Before the merge.** Rebase on `main`, regenerate, run the [local checks](#local-checks-no-cloud-workflow) of the parts you changed and run a review that matches the risk of the change: one reviewer for a small change, a full review for security, OTA, signing, the bench or a v0 interface. Fix every blocker it finds.
+4. **Before the merge.** Rebase on `main`, regenerate, pass [local hooks and cloud CI](#local-hooks-and-cloud-ci) and run a review that matches the risk of the change: one reviewer for a small change, a full review for security, OTA, signing, the bench or a v0 interface. Fix every blocker it finds.
 5. **Merge.** Run `gh pr merge --squash --delete-branch`.
 6. **Stop and ask a person** for an install, a hardware action, a secret or a v0 interface change.
 
@@ -884,7 +885,7 @@ Use [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
 <footer>
 ```
 
-- Types: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `perf`. Use `ci` for the git hooks and local check scripts.
+- Types: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `perf`. Use `ci` for the CI workflow, git hooks and local check scripts.
 - Scope: the part you changed: `quint`, `cli`, `app`, `app-skills`, `controller`, `tank`, `cistern`, `bench`, `common`, `hardware`, `mechanical`. Leave it out when the change touches many parts.
 - Subject: imperative mood, lower case, no period, at most 50 characters.
 - Body: wrap at 72 columns. Say what changed and why, not how.
@@ -916,17 +917,23 @@ A change is done when all of these hold:
 
 An item that does not exist yet skips its check. For example, item 5 skips until a board lands in `hardware/`.
 
-### Local checks, no cloud workflow
+### Local hooks and cloud CI
 
-There is no cloud CI workflow. Do not add a workflow file. `pre-commit` rejects any staged file in `.github/workflows/`.
-Git hooks in `.githooks/` are the CI. `pnpm install` turns them on with `git config core.hooksPath .githooks`.
+GitHub Actions runs `.github/workflows/ci.yml` on pull requests, pushes to `main` and a daily schedule.
+Git hooks in `.githooks/` run fast local checks before commits and pushes.
+`pnpm install` turns the hooks on with `git config core.hooksPath .githooks`.
 
-- `pre-commit` checks the staged files in a few seconds: no secret or key, no workflow file, `cargo fmt --check` for Rust, `quint typecheck` for Quint, a syntax check for JavaScript and Python, and `slop gen --check` when a spec, the manifest, the generator or a generated file changes.
-- `pre-push` runs the tests of the parts that changed against `origin/main`: `cargo clippy` and `cargo test` for Rust, `pnpm --filter app test` for `app`, `node --test app-skills/validate.test.mjs` when the app skills or the MCP server change, and `slop check` when a spec or the manifest changes.
+- On pull requests, CI filters by changed paths and runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, Rust unit and integration tests split across two parallel jobs, `slop gen --check`, `app-skills/validate.mjs`, `app-skills/validate.test.mjs` and `pnpm --filter app test`.
+- On `main` and the daily schedule, CI also runs `slow-e2e`: the full `tank_pump` v1 trace test and `slop check`.
+- Firmware builds (`idf.py`), `slop emu`, `slop prove` and `slop hw check` do not run in CI; run them locally and record the results in the pull request body.
+- `pre-commit` checks the staged files in a few seconds: no secret or key, `cargo fmt --check` for Rust, `quint typecheck` for Quint, a syntax check for JavaScript and Python, and `slop gen --check` when a spec, the manifest, the generator or a generated file changes.
+- `pre-push` shares `CARGO_TARGET_DIR` across worktrees under `.git/slop-target` and caches passing subtree hashes under `.git/slop-hook-cache` (set `SLOP_NO_HOOK_CACHE=1` to bypass).
+- For Rust changes, `pre-push` runs `cargo clippy`, `cargo test --bins` and only the integration test binaries for the changed modules; CI runs the full Rust test matrix.
+- `pre-push` also runs `pnpm --filter app test` for `app`, `node --test app-skills/validate.test.mjs` for `app-skills` or the MCP server, and `slop check` for `quint/` or `slop.toml`.
 - The hooks print which `slop` binary they run. Rebuild it after a rebase.
 - A missing tool prints `skip:` and the reason. A hook never passes or fails silently.
 - Keep tests lean but hard on the rules. Run the minimal useful check first: build, then the fast tests of the part you changed. Add a test only when it guards a hard rule or a v0 interface. Do not overtest.
-- `--no-verify` is for a draft pull request only. Never merge a pull request whose last push skipped the hooks.
+- `--no-verify` is for a draft pull request only. Never merge a pull request whose last push skipped the hooks or whose CI is red.
 - Hardware evidence (a board replay, a relay click, an OTA run) goes in the pull request body.
 
 ## Honest limits

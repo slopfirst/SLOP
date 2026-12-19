@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fast checks on the staged files. There is no cloud CI: see AGENTS.md.
+# Fast checks on the staged files. Cloud CI runs in .github/workflows/ci.yml; see AGENTS.md.
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -7,25 +7,32 @@ fail=0
 skip() { echo "skip: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 
+git_common=$(cd "$(git rev-parse --git-common-dir)" && pwd)
+
 staged=$(git -c core.quotepath=off diff --cached --name-only --diff-filter=ACMR)
 [ -n "$staged" ] || exit 0
 has() { printf '%s\n' "$staged" | grep -Eq "$1"; }
 files() { printf '%s\n' "$staged" | grep -E "$1"; }
 
 find_slop() {
-  for p in target/debug/slop target/release/slop; do
+  local target_dir="${CARGO_TARGET_DIR:-$git_common/slop-target}"
+  for p in "$target_dir/debug/slop" "$target_dir/release/slop" target/debug/slop target/release/slop; do
     [ -x "$p" ] && { echo "$p"; return; }
   done
   command -v slop
+}
+
+find_quint() {
+  for p in "${QUINT:-}" node_modules/.bin/quint "$git_common/../node_modules/.bin/quint"; do
+    [ -n "$p" ] && [ -x "$p" ] && { echo "$p"; return; }
+  done
+  command -v quint
 }
 
 secrets=$(files '(^|/)(\.env(\..*)?|.*\.pem|.*\.key)$' | grep -v '\.example$')
 [ -z "$secrets" ] || bad "a staged file looks like a secret: $(echo $secrets)"
 if git diff --cached -U0 | grep -Eq '^\+.*-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
   bad "a staged change adds a private key"
-fi
-if has '^\.github/workflows/'; then
-  bad "this repo has no GitHub Actions workflow: remove the staged file in .github/workflows/"
 fi
 
 if has '\.rs$|(^|/)Cargo\.toml$'; then
@@ -37,10 +44,11 @@ if has '\.rs$|(^|/)Cargo\.toml$'; then
 fi
 
 if has '\.qnt$'; then
-  if [ ! -x node_modules/.bin/quint ]; then skip "quint typecheck: run pnpm install"
+  quint=$(find_quint)
+  if [ -z "$quint" ]; then skip "quint typecheck: run pnpm install"
   else
     while IFS= read -r f; do
-      node_modules/.bin/quint typecheck "$f" >/dev/null || bad "quint typecheck $f"
+      "$quint" typecheck "$f" >/dev/null || bad "quint typecheck $f"
     done < <(files '\.qnt$')
   fi
 fi
@@ -66,11 +74,16 @@ fi
 
 if has '^(quint/|slop\.toml$|cli/src/generate/|firmware/.*/components/(logic|plant)/|firmware/.*/src/logic\.rs$)'; then
   slop=$(find_slop)
+  quint=$(find_quint)
   if [ ! -f slop.toml ]; then skip "slop gen --check: no slop.toml yet"
   elif [ -z "$slop" ]; then skip "slop gen --check: build slop first (cargo build)"
   else
     echo "slop gen --check with $slop"
-    "$slop" gen --check || bad "slop gen --check (run slop gen and stage the result)"
+    if [ -n "$quint" ]; then
+      QUINT="$quint" "$slop" gen --check || bad "slop gen --check (run slop gen and stage the result)"
+    else
+      "$slop" gen --check || bad "slop gen --check (run slop gen and stage the result)"
+    fi
   fi
 fi
 
