@@ -748,6 +748,8 @@ mod tests {
             code: vec![code.to_string()],
             divergence: divergence.map(|k| (k, Vec::new())),
             unmatched: Vec::new(),
+            state_var: String::new(),
+            missing: Vec::new(),
             unknown: unknown.iter().map(|s| (*s).to_string()).collect(),
             now_ms,
         }
