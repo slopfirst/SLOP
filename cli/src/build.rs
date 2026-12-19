@@ -1982,6 +1982,13 @@ project = "firmware/bench"
         let _serial = proc::CANCEL_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        struct ResetCancel;
+        impl Drop for ResetCancel {
+            fn drop(&mut self) {
+                proc::begin();
+            }
+        }
+        let _reset = ResetCancel;
         proc::manage();
         proc::begin();
         let started = Instant::now();
@@ -2025,6 +2032,5 @@ project = "firmware/bench"
             thread::sleep(Duration::from_millis(20));
         }
         assert!(!process_alive(pid), "grandchild {pid} still runs");
-        proc::begin();
     }
 }
