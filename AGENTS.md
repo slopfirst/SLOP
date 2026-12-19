@@ -923,7 +923,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on pull requests, pushes to `main
 Git hooks in `.githooks/` run fast local checks before commits and pushes.
 `pnpm install` turns the hooks on with `git config core.hooksPath .githooks`.
 
-- On pull requests, CI filters by changed paths and runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, Rust unit and integration tests split across two parallel jobs, `slop gen --check`, `app-skills/validate.mjs`, `app-skills/validate.test.mjs` and `pnpm --filter app test`.
+- On pull requests, CI filters by changed paths and runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, Rust unit and integration tests split across three parallel jobs, `slop gen --check`, `app-skills/validate.mjs`, `app-skills/validate.test.mjs` and `pnpm --filter app test`.
 - On `main` and the daily schedule, CI also runs `slow-e2e`: the full `tank_pump` v1 trace test and `slop check`.
 - Firmware builds (`idf.py`), `slop emu`, `slop prove` and `slop hw check` do not run in CI; run them locally and record the results in the pull request body.
 - `pre-commit` checks the staged files in a few seconds: no secret or key, `cargo fmt --check` for Rust, `quint typecheck` for Quint, a syntax check for JavaScript and Python, and `slop gen --check` when a spec, the manifest, the generator or a generated file changes.

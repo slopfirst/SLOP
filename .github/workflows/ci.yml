@@ -119,7 +119,7 @@ jobs:
           for f in cli/tests/*.rs; do
             name=$(basename "$f" .rs)
             case "$name" in
-              replay|rust_gen|larp_script) continue ;;
+              replay|rust_gen|json|mcp|larp|larp_script) continue ;;
               *) tests+=(--test "$name") ;;
             esac
           done
@@ -130,6 +130,39 @@ jobs:
         env:
           QUINT: ${{ github.workspace }}/node_modules/.bin/quint
         run: cargo run --bin slop -- gen --check
+
+  rust-test-integration:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.quint == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.94.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: test
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Cache Quint evaluator
+        id: quint-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.quint
+          key: quint-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Warm Quint evaluator
+        if: steps.quint-cache.outputs.cache-hit != 'true'
+        run: ./node_modules/.bin/quint run cli/tests/fixtures/thermostat/quint/thermostat/system_v2.qnt --max-samples=1 --max-steps=1
+      - name: Run JSON, MCP and fake-bench LARP tests
+        env:
+          QUINT: ${{ github.workspace }}/node_modules/.bin/quint
+        run: cargo test --test json --test mcp --test larp
 
   rust-test-replay:
     needs: changes
