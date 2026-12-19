@@ -134,13 +134,10 @@ mod tests {
     fn unknown_model_has_no_price() {
         let p = Pricing::load(None).unwrap();
         assert_eq!(
-            p.cost("gemini-pro-orchestrator-neon", &tokens(1, 1, 0, 0, 0)),
+            p.cost("gemini-unknown-worker", &tokens(1, 1, 0, 0, 0)),
             None
         );
-        assert_eq!(
-            p.cost("gemini-flash-worker-agy", &tokens(1, 1, 0, 0, 0)),
-            None
-        );
+        assert_eq!(p.cost("gemini-4-neon-9", &tokens(1, 1, 0, 0, 0)), None);
         assert_eq!(p.cost("claude-opus-5-9", &tokens(1, 1, 0, 0, 0)), None);
     }
 
@@ -164,6 +161,9 @@ mod tests {
         let neon = p.cost("gemini-4-neon", &t).unwrap();
         assert!((neon - (3.0 + 15.0 + 0.15)).abs() < 1e-9);
         assert_eq!(p.cost("gemini-4-neon-high", &t), Some(neon));
+        assert_eq!(p.cost("gemini-pro-orchestrator-neon", &t), Some(neon));
+        let hydrogen = p.cost("gemini-4-hydrogen", &t).unwrap();
+        assert_eq!(p.cost("gemini-flash-worker-agy", &t), Some(hydrogen));
         let short = p.cost("gemini-3.1-pro-preview", &tokens(200_000, 0, 0, 0, 0));
         let long = p.cost("gemini-3.1-pro-preview", &tokens(200_001, 0, 0, 0, 0));
         assert!((short.unwrap() - 0.4).abs() < 1e-9);

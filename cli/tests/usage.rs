@@ -279,7 +279,7 @@ fn antigravity_transcript_is_priced_only_when_the_model_is_known() {
     let file = dir.path().join("transcript.jsonl");
     let entries = lines(&[
         json!({"type": "USER_INPUT", "content": "SLOP-AUDIT-TRACE: r-9 | acme/app | analyst\nGo"}).to_string(),
-        json!({"type": "PLANNER_RESPONSE", "model": "gemini-pro-orchestrator-neon", "input_tokens": "100",
+        json!({"type": "PLANNER_RESPONSE", "model": "gemini-unlisted-model", "input_tokens": "100",
                "cache_read_tokens": "5000", "output_tokens": "40", "created_at": "2026-12-19T08:00:00Z"}).to_string(),
         json!({"type": "GENERIC", "content": "tool output"}).to_string(),
     ]);
