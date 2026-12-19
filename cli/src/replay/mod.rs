@@ -212,6 +212,15 @@ fn host_inner(
                 logic.unmatched.join(", ")
             );
         }
+        if !logic.missing.is_empty() {
+            println!(
+                "not compared: state field {} is not in the trace variable `{}`, which comes \
+                 from an older `State`. The logic starts it from the `init` of module `{node}`, \
+                 as this spec does",
+                logic.missing.join(", "),
+                logic.state_var
+            );
+        }
         if let Some((k, fields)) = &logic.divergence {
             print_difference(&trace, *k, fields);
         }
@@ -430,10 +439,10 @@ fn verdict(
     }
 }
 
-/// The node state and outputs at one trace state. `out` holds only the
-/// outputs that the trace stores.
+/// The node state and outputs at one trace state. `state` has `None` for a
+/// field the trace lacks. `out` holds only the outputs that the trace stores.
 struct Snapshot {
-    state: Vec<Val>,
+    state: Vec<Option<Val>>,
     out: Vec<Val>,
 }
 
@@ -444,6 +453,10 @@ struct Replayed {
     divergence: Option<(usize, Diff)>,
     /// Output fields with no variable in the trace: not compared.
     unmatched: Vec<String>,
+    /// The trace variable of the node state, and the state fields it lacks:
+    /// not compared.
+    state_var: String,
+    missing: Vec<String>,
     /// Inputs that neither the trace nor the spec gives, with their action.
     unknown: Vec<String>,
     /// The node has a `now_ms` input.
@@ -525,8 +538,12 @@ fn replay(
     // The node at every trace state.
     let mut expected = Vec::new();
     for (k, state) in trace.states.iter().enumerate() {
-        let node_state = values(itf::var(state, &binding.state_var)?, &harness.state)
-            .with_context(|| format!("cannot read trace state {k}"))?;
+        let node_state = values(
+            itf::var(state, &binding.state_var)?,
+            &harness.state,
+            &binding.missing,
+        )
+        .with_context(|| format!("cannot read trace state {k}"))?;
         let out = outputs
             .iter()
             .map(|&(i, var)| value(itf::var(state, var)?, &harness.output[i]))
@@ -584,6 +601,8 @@ fn replay(
         code,
         divergence,
         unmatched,
+        state_var: binding.state_var.clone(),
+        missing: binding.missing.clone(),
         unknown: binding.unknown.clone(),
         now_ms: harness.input.iter().any(|leaf| leaf.path == "now_ms"),
     })
@@ -623,7 +642,9 @@ fn first_difference(
         }
         let mut fields: Diff = Vec::new();
         for ((leaf, w), got) in harness.state.iter().zip(&want.state).zip(&state) {
-            if w != got {
+            if let Some(w) = w
+                && w != got
+            {
                 fields.push((leaf.path.clone(), w.clone(), got.clone()));
             }
         }
@@ -642,11 +663,16 @@ fn first_difference(
     None
 }
 
-/// The values of `leaves` in a trace record.
-fn values(record: &Value, leaves: &[Leaf]) -> Result<Vec<Val>> {
+/// The values of `leaves` in a trace record, `None` for the `missing` ones.
+fn values(record: &Value, leaves: &[Leaf], missing: &[String]) -> Result<Vec<Option<Val>>> {
     leaves
         .iter()
-        .map(|leaf| value(itf::field(record, &leaf.path)?, leaf))
+        .map(|leaf| {
+            if missing.contains(&leaf.path) {
+                return Ok(None);
+            }
+            value(itf::field(record, &leaf.path)?, leaf).map(Some)
+        })
         .collect()
 }
 

@@ -51,6 +51,9 @@ type State = Map<String, Value>;
 pub struct Binding {
     /// The system variable that holds the node state.
     pub state_var: String,
+    /// State fields that the trace variable lacks: a trace of an older spec,
+    /// whose `State` had fewer fields. Replay does not compare them.
+    pub missing: Vec<String>,
     /// Output fields that the system stores, with their variable.
     pub outputs: Vec<(String, String)>,
     /// Output fields with no variable in the trace. Replay does not compare them.
@@ -113,17 +116,46 @@ pub fn for_node(
     if !project.manifest.nodes.iter().any(|n| n.name == node) {
         bail!("no node `{node}` in slop.toml");
     }
-    let state_var = state_var(trace, node, state)?;
-    let scan = SystemIr::load(quint, spec)?.scan(node);
+    let ir = SystemIr::load(quint, spec)?;
+    let (state_var, missing) = state_var(trace, node, state, &ir.state_vars(node))?;
+    let scan = ir.scan(node);
     let vars: BTreeSet<String> = trace.states[0]
         .keys()
         .filter(|name| !name.starts_with("mbt::"))
         .cloned()
         .collect();
-    let feed = feed(node, input, state, &scan, &vars);
+    // Only the fields the trace holds can feed an input.
+    let present: Vec<Leaf> = state
+        .iter()
+        .filter(|leaf| !missing.contains(&leaf.path))
+        .cloned()
+        .collect();
+    let feed = feed(node, input, &present, &scan, &vars);
     // Only the actions the trace takes matter: a wrapper such as
     // `step = any { ... }` also calls `step`, but never shows in a trace.
     let taken: BTreeSet<&str> = (1..trace.states.len()).map(|k| trace.action(k)).collect();
+    if !missing.is_empty() {
+        // The harness starts the missing fields from the module's `init` and
+        // changes them only in its `step`. Judge them so only when the system
+        // spec does the same, else a value the spec gives them is never seen.
+        let steps = |action: &str| {
+            scan.actions.get(action).copied().unwrap_or(false)
+                && (matches!(feed, Feed::Steps { .. }) || action == "tick")
+        };
+        if let Some(why) = ir.other_write(node, &state_var, &taken, steps) {
+            return Err(exit::error(
+                exit::Code::NoVerdict,
+                format!(
+                    "node `{node}`: the trace variable `{state_var}` lacks the state field(s) \
+                     {} of the node's `State`, so the trace comes from an older spec. Replay \
+                     follows such fields only when the system spec starts `{state_var}` from \
+                     the `init` of module `{node}` and changes it only through its `step`, \
+                     as the logic does. Here {why}. Replay cannot judge this node",
+                    missing.join(", ")
+                ),
+            ));
+        }
+    }
     let mut unknown = Vec::new();
     if let Feed::Steps { inputs } = &feed {
         for (action, inputs) in inputs.iter().filter(|(a, _)| taken.contains(a.as_str())) {
@@ -150,6 +182,7 @@ pub fn for_node(
     let (outputs, unmatched) = output_vars(output, trace)?;
     Ok(Binding {
         state_var,
+        missing,
         outputs,
         unmatched,
         unknown,
@@ -347,9 +380,17 @@ fn same_kind(a: &LeafType, b: &LeafType) -> bool {
     )
 }
 
-/// The trace variable that holds the node state: the record whose fields match
-/// the node's `State` in every state.
-fn state_var(trace: &Trace, node: &str, leaves: &[Leaf]) -> Result<String> {
+/// The trace variable that holds the node state, and the `State` fields it
+/// lacks. First the record that has every field of the node's `State` in
+/// every state. Else, for a trace of an older spec whose `State` had fewer
+/// fields, the one variable that the system spec declares as the node's
+/// `State`, if every field it has of that `State` has the same type.
+fn state_var(
+    trace: &Trace,
+    node: &str,
+    leaves: &[Leaf],
+    declared: &BTreeSet<String>,
+) -> Result<(String, Vec<String>)> {
     let mut candidates = Vec::new();
     for name in trace.states[0].keys() {
         if trace.states.iter().all(|state| {
@@ -361,9 +402,21 @@ fn state_var(trace: &Trace, node: &str, leaves: &[Leaf]) -> Result<String> {
         }
     }
     if candidates.is_empty() {
+        let older: Vec<(&String, Vec<String>)> = declared
+            .iter()
+            .filter_map(|name| Some((name, lacks(trace, name, leaves)?)))
+            .collect();
+        if let [(name, missing)] = older.as_slice() {
+            return Ok(((*name).clone(), missing.clone()));
+        }
+        let fields: Vec<&str> = leaves.iter().map(|leaf| leaf.path.as_str()).collect();
         bail!(
-            "the trace has no variable with the state of node `{node}` ({} fields)",
-            leaves.len()
+            "the trace has no variable with the state of node `{node}` ({} fields: {}). \
+             Replay looks for a record with all of these fields, or, for a trace of an \
+             older spec, for the one variable that the system spec declares as the node's \
+             `State` and that has some of these fields with the same types",
+            leaves.len(),
+            fields.join(", ")
         );
     }
     // Prefer a variable named after the node (`tank_node` for `tank`). Take
@@ -391,7 +444,62 @@ fn state_var(trace: &Trace, node: &str, leaves: &[Leaf]) -> Result<String> {
             );
         }
     };
-    Ok(pick)
+    Ok((pick, Vec::new()))
+}
+
+/// The `State` fields that variable `name` lacks in every state of the
+/// trace, when it has at least one and every one it has fits.
+fn lacks(trace: &Trace, name: &str, leaves: &[Leaf]) -> Option<Vec<String>> {
+    let mut lacks = None;
+    for state in &trace.states {
+        let value = state.get(name)?;
+        if !is_record(value) {
+            return None;
+        }
+        let mut missing = Vec::new();
+        for leaf in leaves {
+            let parts: Vec<&str> = leaf.path.split('.').collect();
+            let mut cur = value;
+            let mut found = true;
+            for part in &parts[..parts.len() - 1] {
+                match cur.get(*part) {
+                    None => {
+                        found = false;
+                        break;
+                    }
+                    Some(next) if is_record(next) => cur = next,
+                    // A non-record parent is a type change, not a missing field.
+                    Some(_) => return None,
+                }
+            }
+            if !found || cur.get(parts[parts.len() - 1]).is_none() {
+                missing.push(leaf.path.clone());
+            } else {
+                fit(value, &leaf.path, &leaf.kind).ok()?;
+            }
+        }
+        if missing.is_empty()
+            || missing.len() == leaves.len()
+            || lacks.as_ref().is_some_and(|m| *m != missing)
+        {
+            return None;
+        }
+        lacks = Some(missing);
+    }
+    lacks
+}
+
+/// Whether `value` is an ITF record, not a scalar or tagged ITF value.
+fn is_record(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    let tagged = ["#bigint", "#set", "#tup", "#map"]
+        .iter()
+        .any(|key| obj.contains_key(*key));
+    let variant =
+        obj.len() == 2 && obj.get("tag").is_some_and(Value::is_string) && obj.contains_key("value");
+    !tagged && !variant
 }
 
 /// `tank_node`, `tank_state` and `tank` all name node `tank`.
@@ -628,6 +736,8 @@ struct Def {
 /// definition in another module never captures a call.
 #[derive(Default)]
 struct SystemIr {
+    /// The top-level module of the system spec (last in Quint IR).
+    main: String,
     defs: Vec<Def>,
     own: BTreeMap<(String, String), usize>,
     wildcard: BTreeMap<String, Vec<String>>,
@@ -635,6 +745,9 @@ struct SystemIr {
     /// (module, name) of every `var` declaration, so a module `var` is never
     /// shadowed by a wildcard-imported `pure val`.
     vars: BTreeSet<(String, String)>,
+    /// (module, name, type) of every `var` declared with a named type, such
+    /// as `H::State`.
+    var_types: Vec<(String, String, String)>,
     /// (module, name, expression) of every action.
     actions: Vec<(String, String, Value)>,
 }
@@ -695,11 +808,17 @@ impl SystemIr {
             .context("the system IR has no modules")?;
 
         let mut this = Self {
+            main: modules
+                .last()
+                .and_then(|m| m["name"].as_str())
+                .unwrap_or_default()
+                .to_string(),
             defs: Vec::new(),
             own: BTreeMap::new(),
             wildcard: BTreeMap::new(),
             aliases: BTreeMap::new(),
             vars: BTreeSet::new(),
+            var_types: Vec::new(),
             actions: Vec::new(),
         };
         for module in modules {
@@ -725,6 +844,13 @@ impl SystemIr {
                     Some("var") => {
                         if let Some(name) = decl["name"].as_str() {
                             this.vars.insert((module_name.clone(), name.to_string()));
+                            if let Some(ty) = decl["typeAnnotation"]["name"].as_str() {
+                                this.var_types.push((
+                                    module_name.clone(),
+                                    name.to_string(),
+                                    ty.to_string(),
+                                ));
+                            }
                         }
                     }
                     Some("def") => {
@@ -766,16 +892,255 @@ impl SystemIr {
             .copied()
     }
 
+    /// The variables declared as `<alias>::State` of the module `node`.
+    fn state_vars(&self, node: &str) -> BTreeSet<String> {
+        self.var_types
+            .iter()
+            .filter(|(module, _, ty)| self.is_node_member(module, ty, node, "State"))
+            .map(|(_, name, _)| name.clone())
+            .collect()
+    }
+
     /// Whether `name` in `module` is `<alias>::step` of the module `node`.
     fn is_node_step(&self, module: &str, name: &str, node: &str) -> bool {
-        let Some((alias, step)) = name.split_once("::") else {
+        self.is_node_member(module, name, node, "step")
+    }
+
+    /// Whether `name` in `module` is `<alias>::<member>` of the module `node`.
+    fn is_node_member(&self, module: &str, name: &str, node: &str, member: &str) -> bool {
+        let Some((alias, rest)) = name.split_once("::") else {
             return false;
         };
-        step == "step"
+        rest == member
             && self
                 .aliases
                 .get(&(module.to_string(), alias.to_string()))
                 .is_some_and(|target| target == node)
+    }
+
+    fn find_action(&self, start: &str, action: &str) -> Option<(&str, &Value)> {
+        let mut seen = BTreeSet::new();
+        let mut queue = vec![start];
+        while let Some(module) = queue.pop() {
+            if !seen.insert(module) {
+                continue;
+            }
+            if let Some((m, _, body)) = self
+                .actions
+                .iter()
+                .find(|(m, name, _)| m == module && name == action)
+            {
+                return Some((m.as_str(), body));
+            }
+            if let Some(imports) = self.wildcard.get(module) {
+                for target in imports.iter().rev() {
+                    queue.push(target.as_str());
+                }
+            }
+        }
+        None
+    }
+
+    /// Why the system spec may give `var`, the node state, values that the
+    /// harness does not: it starts the node from the module's `init` and
+    /// changes it only in the module's `step`, on the actions where `steps`
+    /// holds. `None` when action `init` sets `var` to `<alias>::init`, and
+    /// every action in `taken` sets it to `<alias>::step(var, ...).state`
+    /// where the harness steps the node and to `var` where it does not.
+    fn other_write(
+        &self,
+        node: &str,
+        var: &str,
+        taken: &BTreeSet<&str>,
+        steps: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        let Some(decl_module) = self
+            .var_types
+            .iter()
+            .find(|(module, name, ty)| {
+                name == var && self.is_node_member(module, ty, node, "State")
+            })
+            .map(|(module, _, _)| module.as_str())
+        else {
+            return Some(format!("the system spec does not declare `{var}`"));
+        };
+        let entry = if self.main.is_empty() {
+            decl_module
+        } else {
+            self.main.as_str()
+        };
+        let writes = |action: &str| {
+            let (action_module, body) = self.find_action(entry, action)?;
+            let mut writes = Writes::default();
+            let mut walk = WriteWalk {
+                node,
+                var,
+                stack: Vec::new(),
+                scope: Vec::new(),
+                writes: &mut writes,
+            };
+            self.walk_writes(action_module, body, &mut walk);
+            Some(writes)
+        };
+        let bare = format!("`{var}`");
+        let stepped = format!("`<alias>::step({var}, ...).state`");
+        match writes("init") {
+            None => return Some(format!("module `{entry}` has no action `init`")),
+            Some(w) if w.init && !w.kept && !w.stepped && !w.other => {}
+            Some(_) => {
+                return Some(format!(
+                    "action `init` does not set `{var}'` to `<alias>::init` of module `{node}` \
+                     alone, as it is, so the new fields may start from other values"
+                ));
+            }
+        }
+        for action in taken.iter().filter(|action| **action != "init") {
+            let Some(w) = writes(action) else {
+                return Some(format!("module `{entry}` has no action `{action}`"));
+            };
+            if w.init || w.other {
+                return Some(format!(
+                    "action `{action}` sets `{var}'` to something other than {bare} or \
+                     {stepped}, such as a `.with`, a spread or an `if`, so it may change the \
+                     new fields outside `step`"
+                ));
+            }
+            if steps(action) && w.kept {
+                return Some(format!(
+                    "action `{action}` calls the `step` of module `{node}` but also keeps \
+                     {bare} as it is, while the logic steps there"
+                ));
+            }
+            if !steps(action) && w.stepped {
+                return Some(format!(
+                    "action `{action}` sets `{var}'` to {stepped}, but replay does not step \
+                     the logic there"
+                ));
+            }
+            if steps(action) && !w.stepped {
+                return Some(format!(
+                    "action `{action}` does not set `{var}'` to {stepped}, while the logic \
+                     steps there"
+                ));
+            }
+            if !steps(action) && !w.kept {
+                return Some(format!(
+                    "action `{action}` does not keep `{var}'` equal to {bare}, while replay \
+                     does not step the logic there"
+                ));
+            }
+        }
+        None
+    }
+
+    /// Notes every `var' = ...` in `expr`, following the definitions it
+    /// names, as [`SystemIr::walk`] does.
+    fn walk_writes(&self, module: &str, expr: &Value, walk: &mut WriteWalk) {
+        match expr {
+            Value::Array(items) => {
+                for item in items {
+                    self.walk_writes(module, item, walk);
+                }
+            }
+            Value::Object(object) => match object.get("kind").and_then(Value::as_str) {
+                Some("let") => {
+                    let opdef = &object["opdef"];
+                    self.walk_writes(module, opdef, walk);
+                    let step = self.is_var_step(module, &opdef["expr"], walk);
+                    let name = opdef["name"].as_str().unwrap_or_default().to_string();
+                    walk.scope.push((name, step));
+                    self.walk_writes(module, &object["expr"], walk);
+                    walk.scope.pop();
+                }
+                Some("lambda") => {
+                    let params = object["params"]
+                        .as_array()
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    for param in params {
+                        let name = param["name"].as_str().unwrap_or_default().to_string();
+                        walk.scope.push((name, false));
+                    }
+                    self.walk_writes(module, &object["expr"], walk);
+                    walk.scope.truncate(walk.scope.len() - params.len());
+                }
+                _ => {
+                    let opcode = object.get("opcode").and_then(Value::as_str);
+                    let args = object.get("args").and_then(Value::as_array);
+                    if opcode == Some("assign")
+                        && let Some([target, value]) = args.map(Vec::as_slice)
+                        && target["name"] == walk.var
+                    {
+                        self.note_write(module, value, walk);
+                    }
+                    let name = match opcode {
+                        Some(opcode) => Some(opcode),
+                        None if object.get("kind").and_then(Value::as_str) == Some("name") => {
+                            object.get("name").and_then(Value::as_str)
+                        }
+                        None => None,
+                    };
+                    if let Some(name) = name
+                        && !walk.scope.iter().any(|(local, _)| local == name)
+                        && let Some(index) = self.resolve(module, name)
+                        && !walk.stack.contains(&index)
+                    {
+                        let scope = std::mem::take(&mut walk.scope);
+                        walk.stack.push(index);
+                        self.walk_writes(&self.defs[index].module, &self.defs[index].body, walk);
+                        walk.stack.pop();
+                        walk.scope = scope;
+                    }
+                    for value in object.values() {
+                        self.walk_writes(module, value, walk);
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// Sorts one value assigned to the node state variable.
+    fn note_write(&self, module: &str, value: &Value, walk: &mut WriteWalk) {
+        let name = if value["kind"] == "name" {
+            value["name"].as_str()
+        } else {
+            None
+        };
+        if name == Some(walk.var) && !walk.local(walk.var) {
+            walk.writes.kept = true;
+        } else if name.is_some_and(|name| self.is_node_member(module, name, walk.node, "init")) {
+            walk.writes.init = true;
+        } else if value["kind"] == "app"
+            && value["opcode"] == "field"
+            && let Some([of, field]) = value["args"].as_array().map(Vec::as_slice)
+            && field["value"] == "state"
+            && (self.is_var_step(module, of, walk)
+                || (of["kind"] == "name"
+                    && of["name"].as_str().is_some_and(|name| {
+                        walk.scope
+                            .iter()
+                            .rev()
+                            .find(|(local, _)| local == name)
+                            .is_some_and(|(_, step)| *step)
+                    })))
+        {
+            walk.writes.stepped = true;
+        } else {
+            walk.writes.other = true;
+        }
+    }
+
+    /// Whether `expr` is `<alias>::step(var, ...)` of the node, with the
+    /// state variable itself as the state.
+    fn is_var_step(&self, module: &str, expr: &Value, walk: &WriteWalk) -> bool {
+        expr["kind"] == "app"
+            && expr["opcode"]
+                .as_str()
+                .is_some_and(|opcode| self.is_node_step(module, opcode, walk.node))
+            && expr["args"][0]["kind"] == "name"
+            && expr["args"][0]["name"] == walk.var
+            && !walk.local(walk.var)
     }
 
     fn scan(&self, node: &str) -> Scan {
@@ -928,6 +1293,38 @@ struct Walk<'a> {
     scope: Vec<(String, Bound)>,
     found: &'a mut bool,
     calls: &'a mut Calls,
+}
+
+/// The values that one action assigns to the node state variable.
+#[derive(Default)]
+struct Writes {
+    /// `<alias>::init` of the node module.
+    init: bool,
+    /// The variable itself, unchanged.
+    kept: bool,
+    /// `<alias>::step(var, ...).state`, directly or through a `val`.
+    stepped: bool,
+    /// Anything else, such as `r.state.with(...)`.
+    other: bool,
+}
+
+/// The state of a walk for the writes of the node state variable `var`.
+struct WriteWalk<'a> {
+    node: &'a str,
+    var: &'a str,
+    /// Definitions entered, to stop on recursion.
+    stack: Vec<usize>,
+    /// Names bound at this point, innermost last, and whether each is a
+    /// `val` of `<alias>::step(var, ...)`.
+    scope: Vec<(String, bool)>,
+    writes: &'a mut Writes,
+}
+
+impl WriteWalk<'_> {
+    /// Whether a `val`, a `nondet` or a parameter binds `name` here.
+    fn local(&self, name: &str) -> bool {
+        self.scope.iter().any(|(local, _)| local == name)
+    }
 }
 
 /// Extracts a literal `bool`, `int` (including unary `-` on an int), or nullary
@@ -1199,6 +1596,7 @@ mod tests {
         ];
         Binding {
             state_var: "guard".to_string(),
+            missing: Vec::new(),
             outputs: Vec::new(),
             unmatched: Vec::new(),
             unknown: Vec::new(),
@@ -1326,7 +1724,9 @@ mod tests {
             wildcard: BTreeMap::new(),
             aliases: BTreeMap::new(),
             vars: BTreeSet::new(),
+            var_types: Vec::new(),
             actions: Vec::new(),
+            ..SystemIr::default()
         };
         assert_eq!(ir.resolve("system", "helper"), Some(1));
         // A module that does not define or import `helper` finds nothing.
@@ -1365,7 +1765,9 @@ mod tests {
                 "node".to_string(),
             )]),
             vars: BTreeSet::new(),
+            var_types: Vec::new(),
             actions: vec![("system".into(), "step".into(), action)],
+            ..SystemIr::default()
         };
         let calls = |action: Value| ir(action).scan("node").actions["step"];
         assert!(calls(serde_json::json!({ "kind": "name", "name": "tick" })));
@@ -1443,7 +1845,9 @@ mod tests {
             wildcard: BTreeMap::new(),
             aliases: BTreeMap::from([(("system".into(), "N".into()), "node".into())]),
             vars: BTreeSet::new(),
+            var_types: Vec::new(),
             actions: Vec::new(),
+            ..SystemIr::default()
         };
 
         assert_eq!(ir.pure_val_literal("system", "FLAG"), Some(Val::Bool(true)));
@@ -1485,6 +1889,153 @@ mod tests {
         assert_eq!(calls.args.get("b"), Some(&Arg::Lit(Val::Int(-100))));
     }
 
+    /// Replay follows the state fields a trace lacks only when the system
+    /// spec starts the node from `H::init` and changes it only to
+    /// `H::step(n, ...).state`, where the logic steps.
+    #[test]
+    fn only_init_and_step_may_write_the_node_state() {
+        use serde_json::json;
+        let name = |name: &str| json!({ "kind": "name", "name": name });
+        let app = |opcode: &str, args: Vec<Value>| json!({ "kind": "app", "opcode": opcode, "args": args });
+        let assign = |value: Value| app("assign", vec![name("n"), value]);
+        let state_of = |of: Value| {
+            app(
+                "field",
+                vec![of, json!({ "kind": "str", "value": "state" })],
+            )
+        };
+        let step = |of: Value| app("H::step", vec![of, name("i")]);
+        let with = |of: Value| {
+            app(
+                "with",
+                vec![
+                    of,
+                    json!({ "kind": "str", "value": "on" }),
+                    json!({ "kind": "bool", "value": true }),
+                ],
+            )
+        };
+        let via_val = |of: Value, then: Value| {
+            json!({
+                "kind": "let",
+                "opdef": { "kind": "def", "name": "r", "qualifier": "val", "expr": of },
+                "expr": then,
+            })
+        };
+        let check = |init: Value, tick: Value| {
+            let ir = SystemIr {
+                aliases: BTreeMap::from([(("system".into(), "H".into()), "node".into())]),
+                var_types: vec![("system".into(), "n".into(), "H::State".into())],
+                actions: vec![
+                    ("system".into(), "init".into(), init),
+                    ("system".into(), "tick".into(), tick),
+                ],
+                ..SystemIr::default()
+            };
+            ir.other_write("node", "n", &BTreeSet::from(["tick"]), |a| a == "tick")
+        };
+        let init = || assign(name("H::init"));
+        let stepped = || via_val(step(name("n")), assign(state_of(name("r"))));
+
+        assert_eq!(check(init(), stepped()), None);
+        assert_eq!(check(init(), assign(state_of(step(name("n"))))), None);
+
+        let why = check(assign(with(name("H::init"))), stepped()).unwrap();
+        assert!(why.contains("action `init`"), "{why}");
+        for tick in [
+            via_val(step(name("n")), assign(with(state_of(name("r"))))),
+            via_val(step(with(name("n"))), assign(state_of(name("r")))),
+            assign(app(
+                "ite",
+                vec![name("c"), state_of(step(name("n"))), name("n")],
+            )),
+        ] {
+            let why = check(init(), tick).unwrap();
+            assert!(why.contains("something other than"), "{why}");
+        }
+        let why = check(init(), via_val(step(name("n")), assign(name("n")))).unwrap();
+        assert!(why.contains("keeps"), "{why}");
+        // An action with no recognized write to `n'` fails closed.
+        let why = check(init(), json!({ "kind": "bool", "value": true })).unwrap();
+        assert!(why.contains("does not set `n'`"), "{why}");
+        let ir = SystemIr {
+            main: "system".into(),
+            wildcard: BTreeMap::from([("system".into(), vec!["common".into()])]),
+            aliases: BTreeMap::from([
+                (("system".into(), "H".into()), "node".into()),
+                (("common".into(), "H".into()), "node".into()),
+            ]),
+            var_types: vec![("common".into(), "n".into(), "H::State".into())],
+            actions: vec![
+                ("system".into(), "init".into(), init()),
+                ("system".into(), "tick".into(), stepped()),
+                ("common".into(), "idle".into(), assign(name("n"))),
+                (
+                    "common".into(),
+                    "noop".into(),
+                    json!({ "kind": "bool", "value": true }),
+                ),
+            ],
+            ..SystemIr::default()
+        };
+        assert_eq!(
+            ir.other_write("node", "n", &BTreeSet::from(["tick", "idle"]), |a| a
+                == "tick"),
+            None
+        );
+        let why = ir
+            .other_write("node", "n", &BTreeSet::from(["noop"]), |a| a == "tick")
+            .unwrap();
+        assert!(why.contains("does not keep `n'`"), "{why}");
+    }
+
+    #[test]
+    fn lacks_rejects_a_non_record_parent_for_nested_fields() {
+        let trace = |cfg: Value| Trace {
+            source: None,
+            violation: false,
+            states: vec![
+                serde_json::json!({
+                    "n": {
+                        "mode": {"tag": "Off", "value": {"#tup": []}},
+                        "cfg": cfg,
+                    }
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ],
+        };
+        let leaves = vec![
+            leaf("mode", LeafType::Enum(vec!["Off".into()])),
+            leaf("cfg.a", LeafType::Int),
+            leaf("cfg.b", LeafType::Int),
+        ];
+        // A nested record that lacks `b` reports `cfg.b` as missing.
+        assert_eq!(
+            lacks(
+                &trace(serde_json::json!({"a": {"#bigint": "1"}})),
+                "n",
+                &leaves
+            ),
+            Some(vec!["cfg.b".to_string()])
+        );
+        // A scalar or variant where a nested record is expected is a type conflict.
+        assert_eq!(
+            lacks(&trace(serde_json::json!({"#bigint": "1"})), "n", &leaves),
+            None
+        );
+        assert_eq!(
+            lacks(
+                &trace(serde_json::json!({"tag": "A", "value": {"#tup": []}})),
+                "n",
+                &leaves
+            ),
+            None
+        );
+        assert_eq!(lacks(&trace(serde_json::json!(true)), "n", &leaves), None);
+    }
+
     fn power_states(node: &str) -> Vec<State> {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1503,6 +2054,7 @@ mod tests {
     fn dummy(node: &str) -> Binding {
         Binding {
             state_var: "plant".to_string(),
+            missing: Vec::new(),
             outputs: Vec::new(),
             unmatched: Vec::new(),
             unknown: Vec::new(),
