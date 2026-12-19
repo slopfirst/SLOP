@@ -260,3 +260,55 @@ fn trace_reports_missing_larp_actions_and_unbound_nodes() {
     assert!(itf_ok.status.success(), "{}", text(&itf_ok));
     assert!(thermo_larp.exists());
 }
+
+/// A system that LARP can only partly drive still gets its script, degraded
+/// per step: a `fault_on` with no `fault` pick is unbound at its step index,
+/// and the heater output `vent`, whose only variable is a record, is left out
+/// of `expect`. Each is named on stderr, next to the seed of the trace.
+#[test]
+fn trace_degrades_per_step_when_the_trace_lacks_larp_bindings() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    let project = tempfile::tempdir().unwrap();
+    copy_dir(
+        &Path::new(FIXTURE).with_file_name("larp_partial"),
+        project.path(),
+    );
+
+    let out = slop(project.path(), &quint, &["trace"]);
+    let log = text(&out);
+    assert!(out.status.success(), "{log}");
+    assert!(log.contains("is violated (seed "), "{log}");
+    let larp = project
+        .path()
+        .join("quint/traces/larp_partial/system.larp.json");
+    let script: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&larp).unwrap_or_else(|e| panic!("{e}: {log}")))
+            .unwrap();
+    assert_eq!(script["tick_ms"], 1000, "{script}");
+
+    let steps = script["steps"].as_array().unwrap();
+    let unbound = script["unbound_actions"].as_array().unwrap();
+    let faults: Vec<_> = steps.iter().filter(|s| s["action"] == "fault_on").collect();
+    assert!(!faults.is_empty(), "{script}");
+    assert_eq!(unbound.len(), faults.len(), "{script}");
+    for fault in faults {
+        assert!(fault["args"].as_object().unwrap().is_empty(), "{fault}");
+        assert!(
+            unbound
+                .iter()
+                .any(|u| u["i"] == fault["i"] && u["action"] == "fault_on"),
+            "{script}"
+        );
+        let note = format!("step {} `fault_on` is unbound", fault["i"]);
+        assert!(log.contains(&note), "{log}");
+    }
+    for step in steps {
+        let heater = step["expect"]["heater"].as_object().unwrap();
+        assert!(heater["state"].is_string(), "{step}");
+        assert!(heater["heat"].is_boolean(), "{step}");
+        assert!(!heater.contains_key("vent"), "{step}");
+    }
+    assert!(log.contains("output `vent` is not compared"), "{log}");
+}

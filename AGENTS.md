@@ -716,6 +716,10 @@ The server sends commands on the same port. Command lines start with `@C `:
 | `tick` | none | Advances spec time by one fixed `tick_ms`. |
 | any other action | unbound (none) | Listed in `unbound_actions` with its step index; `slop larp` reports `no_verdict` (exit 3) if run on a bench. |
 
+- `set_plant` takes `tank` and `cistern` from int nondet picks of those names. `fault_on` and `fault_off` take `kind` and `node` from a nondet pick `fault`: `NodeDown(Tank)` gives `"kind":"node_down","node":"tank"`. A step whose trace lacks these picks, for example a fault held in a bool variable, is listed in `unbound_actions` with its index and empty `args`, and `slop trace` prints the reason.
+- `expect` holds per node `state`, the tag of `mode` in the node's state record: the variable named `<node>`, `<node>_node` or `<node>_state`, or the only record with `mode` in a one-node system. Each field of the node module's `type Output` binds to the first bool or int variable named `<node>_<field>`, `<state var>_<field>` or `<field>`. An output with none is not compared. If the only match holds another type, for example a plant record of the same name, `slop trace` says so.
+- Only these stop the whole script: an unnamed step, a state without `now_ms`, a trace without a `tick` step, a `tick` that does not move time, ticks of different sizes, a node with no state record, and a bound `set_plant`, `fault_on` or `fault_off` that moves time. `tick_ms` is a required positive field, so a spec that moves time only in other actions gets no script. `slop trace` then keeps the ITF trace, prints `no LARP script for this trace: <reason>` and exits 0. `slop trace --itf` exits 1.
+
 ### Serial OTA
 
 A node takes a new app over its console port while its app runs. The controller console is UART0 through the CH343 bridge. The ESP32-C3 nodes use USB Serial/JTAG. No radio is used: ESP-NOW holds channel 1, and the nodes join no access point.
@@ -772,6 +776,8 @@ State 0 is the initial state. Do not read its `mbt::actionTaken`.
 ```
 
 `expect` holds what each node must show after the step: its state id and its outputs.
+`unbound_actions` lists `{ "i": <step>, "action": <name> }` for every step with no bench `@C` command. It is left out when empty.
+See the spec action to `@C` command mapping in [Bench serial log](#bench-serial-log) for how each field is read from the trace.
 
 ### Report
 
