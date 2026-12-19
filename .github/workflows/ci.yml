@@ -43,6 +43,7 @@ jobs:
               - 'cli/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - '.cargo/**'
               - 'firmware/common/slop_ota/**'
               - '.github/workflows/**'
             app:
@@ -54,12 +55,18 @@ jobs:
             skills:
               - 'app-skills/**'
               - 'cli/src/mcp/**'
+              - 'cli/tests/fixtures/thermostat/**'
+              - 'quint/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
               - '.claude-plugin/**'
               - '.mcp.json'
               - '.github/workflows/**'
             quint:
               - 'quint/**'
               - 'slop.toml'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
               - 'cli/src/generate/**'
               - 'firmware/**/components/logic/**'
               - 'firmware/**/components/plant/**'
