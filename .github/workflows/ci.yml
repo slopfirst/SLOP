@@ -1,0 +1,264 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      app: ${{ steps.filter.outputs.app }}
+      skills: ${{ steps.filter.outputs.skills }}
+      quint: ${{ steps.filter.outputs.quint }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        id: filter
+        with:
+          token: ''
+          filters: |
+            rust:
+              - 'cli/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.cargo/**'
+              - 'firmware/common/slop_ota/**'
+              - '.github/workflows/**'
+            app:
+              - 'app/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - '.github/workflows/**'
+            skills:
+              - 'app-skills/**'
+              - 'cli/src/mcp/**'
+              - 'cli/tests/fixtures/thermostat/**'
+              - 'quint/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - '.claude-plugin/**'
+              - '.mcp.json'
+              - '.github/workflows/**'
+            quint:
+              - 'quint/**'
+              - 'slop.toml'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'cli/src/generate/**'
+              - 'firmware/**/components/logic/**'
+              - 'firmware/**/components/plant/**'
+              - 'firmware/**/src/logic.rs'
+              - '.github/workflows/**'
+
+  rust-lint:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.94.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: lint
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+
+  rust-test-core:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.quint == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.94.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: test
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Cache Quint evaluator
+        id: quint-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.quint
+          key: quint-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Warm Quint evaluator
+        if: steps.quint-cache.outputs.cache-hit != 'true'
+        run: ./node_modules/.bin/quint run cli/tests/fixtures/thermostat/quint/thermostat/system_v2.qnt --max-samples=1 --max-steps=1
+      - name: Run unit tests and core integration tests
+        env:
+          QUINT: ${{ github.workspace }}/node_modules/.bin/quint
+        run: |
+          tests=(--bins)
+          for f in cli/tests/*.rs; do
+            name=$(basename "$f" .rs)
+            case "$name" in
+              replay|rust_gen|json|mcp|larp|larp_script) continue ;;
+              *) tests+=(--test "$name") ;;
+            esac
+          done
+          cargo test "${tests[@]}"
+          cargo test --test larp_script -- --skip trace_writes_itf_and_larp_script_matching_committed_v1
+      - name: Check generated files are fresh
+        if: github.event_name != 'pull_request' || needs.changes.outputs.quint == 'true' || needs.changes.outputs.rust == 'true'
+        env:
+          QUINT: ${{ github.workspace }}/node_modules/.bin/quint
+        run: cargo run --bin slop -- gen --check
+
+  rust-test-integration:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.quint == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.94.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: test
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Cache Quint evaluator
+        id: quint-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.quint
+          key: quint-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Warm Quint evaluator
+        if: steps.quint-cache.outputs.cache-hit != 'true'
+        run: ./node_modules/.bin/quint run cli/tests/fixtures/thermostat/quint/thermostat/system_v2.qnt --max-samples=1 --max-steps=1
+      - name: Run JSON, MCP and fake-bench LARP tests
+        env:
+          QUINT: ${{ github.workspace }}/node_modules/.bin/quint
+        run: cargo test --test json --test mcp --test larp
+
+  rust-test-replay:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.quint == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.94.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: test
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Cache Quint evaluator
+        id: quint-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.quint
+          key: quint-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Warm Quint evaluator
+        if: steps.quint-cache.outputs.cache-hit != 'true'
+        run: ./node_modules/.bin/quint run cli/tests/fixtures/thermostat/quint/thermostat/system_v2.qnt --max-samples=1 --max-steps=1
+      - name: Run replay and Rust generator tests
+        env:
+          QUINT: ${{ github.workspace }}/node_modules/.bin/quint
+        run: cargo test --test replay --test rust_gen
+
+  js-and-skills:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.app == 'true' || needs.changes.outputs.skills == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Validate app-skills
+        if: github.event_name != 'pull_request' || needs.changes.outputs.skills == 'true'
+        env:
+          QUINT: ${{ github.workspace }}/node_modules/.bin/quint
+        run: |
+          node app-skills/validate.mjs
+          node --test app-skills/validate.test.mjs
+      - name: Run app tests
+        if: github.event_name != 'pull_request' || needs.changes.outputs.app == 'true'
+        run: pnpm --filter app test
+
+  slow-e2e:
+    needs: changes
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.94.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: test
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Cache Quint evaluator
+        id: quint-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.quint
+          key: quint-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Warm Quint evaluator
+        if: steps.quint-cache.outputs.cache-hit != 'true'
+        run: ./node_modules/.bin/quint run cli/tests/fixtures/thermostat/quint/thermostat/system_v2.qnt --max-samples=1 --max-steps=1
+      - name: Run slow tank_pump e2e tests and full spec check
+        env:
+          QUINT: ${{ github.workspace }}/node_modules/.bin/quint
+        run: |
+          cargo test --test larp_script -- trace_writes_itf_and_larp_script_matching_committed_v1
+          cargo run --bin slop -- check
