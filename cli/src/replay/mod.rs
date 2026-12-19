@@ -388,14 +388,43 @@ pub(crate) fn divergence(
     if let Some((k, fields)) = &logic.divergence {
         print_difference(trace, *k, fields);
     }
+    resolve_divergence(
+        node,
+        source.as_ref().map(|(name, _)| name.as_str()),
+        same_spec,
+        own.as_ref().map(|own| own.code.as_slice()),
+        &logic,
+    )
+}
+
+fn resolve_divergence(
+    node: &str,
+    source_name: Option<&str>,
+    same_spec: bool,
+    own_code: Option<&[String]>,
+    logic: &Replayed,
+) -> Result<Option<usize>> {
+    let step = logic.divergence.as_ref().map(|(k, _)| *k);
+    if same_spec && let Some(k) = step {
+        if !logic.unknown.is_empty() {
+            return Err(unbound(node, &logic.unknown));
+        }
+        let name = source_name.unwrap_or("the trace's spec");
+        return Err(own_differs(
+            format!(
+                "the `{node}` logic of {name}, the spec of the trace, differs from the trace at step {k}"
+            ),
+            logic.now_ms,
+        ));
+    }
     // The boards run with the true inputs, so a step found with a tried
     // value would judge them against the wrong step. The logic of the
     // trace's own spec is exact: it made the trace, with the true inputs.
-    let same_logic = same_spec || own.is_some_and(|own| own.code == logic.code);
+    let same_logic = same_spec || own_code.is_some_and(|code| code == logic.code.as_slice());
     if !logic.unknown.is_empty() && !same_logic {
         return Err(unbound(node, &logic.unknown));
     }
-    Ok(logic.divergence.map(|(k, _)| k))
+    Ok(step)
 }
 
 /// The outcome of a replay. Exit code 0 for `Leaves`, `Unchanged` and `Matches`.
@@ -685,7 +714,93 @@ fn order(input: binding::Input, leaves: &[Leaf]) -> Result<Vec<Val>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Verdict, own_differs, verdict};
+    use super::{Replayed, Verdict, own_differs, resolve_divergence, verdict};
+    use crate::exit;
+
+    fn replayed(code: &str, divergence: Option<usize>, unknown: &[&str], now_ms: bool) -> Replayed {
+        Replayed {
+            code: vec![code.to_string()],
+            divergence: divergence.map(|k| (k, Vec::new())),
+            unmatched: Vec::new(),
+            unknown: unknown.iter().map(|s| (*s).to_string()).collect(),
+            now_ms,
+        }
+    }
+
+    #[test]
+    fn same_spec_divergence_fails_as_own_spec_bug() {
+        let logic = replayed("c1", Some(5), &[], true);
+        let err = resolve_divergence("controller", Some("system_v1.qnt"), true, None, &logic)
+            .unwrap_err();
+        assert_eq!(exit::code(&err), exit::Code::Fail);
+        assert!(
+            err.to_string().contains(
+                "logic of system_v1.qnt, the spec of the trace, differs from the trace at step 5"
+            ),
+            "{err}"
+        );
+
+        let with_unknown = replayed("c1", Some(5), &["x"], false);
+        let err = resolve_divergence(
+            "controller",
+            Some("system_v1.qnt"),
+            true,
+            None,
+            &with_unknown,
+        )
+        .unwrap_err();
+        assert_eq!(exit::code(&err), exit::Code::NoVerdict);
+    }
+
+    #[test]
+    fn same_spec_matching_trace_allows_unknown_inputs() {
+        let logic = replayed("c1", None, &["x"], false);
+        assert_eq!(
+            resolve_divergence("controller", Some("system_v1.qnt"), true, None, &logic).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn other_spec_with_unknown_inputs_checks_code_equality() {
+        let own = vec!["c1".to_string()];
+        let same = replayed("c1", None, &["x"], false);
+        assert_eq!(
+            resolve_divergence(
+                "controller",
+                Some("system_v1.qnt"),
+                false,
+                Some(&own),
+                &same
+            )
+            .unwrap(),
+            None
+        );
+
+        let changed = replayed("c2", Some(7), &["x"], false);
+        let err = resolve_divergence(
+            "controller",
+            Some("system_v1.qnt"),
+            false,
+            Some(&own),
+            &changed,
+        )
+        .unwrap_err();
+        assert_eq!(exit::code(&err), exit::Code::NoVerdict);
+
+        let clean = replayed("c2", Some(7), &[], false);
+        assert_eq!(
+            resolve_divergence(
+                "controller",
+                Some("system_v1.qnt"),
+                false,
+                Some(&own),
+                &clean
+            )
+            .unwrap(),
+            Some(7)
+        );
+    }
 
     /// A logic that reads the time is checked against the `now_ms` rule
     /// before the generator is blamed.
