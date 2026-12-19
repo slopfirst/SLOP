@@ -435,6 +435,8 @@ Cache writes of 5 minutes and of 1 hour have separate prices, so `cache_write_1h
 A run is the key `session_ref`, `agent_ref` and model, so two reports of one session with different `--since` values do not add up: do not mix them.
 The prices live in `cli/src/usage/pricing.json` with a `version`. `--pricing <file>` overrides them.
 A model without a price gives `null` and `cost_complete: false`: the total is then a lower bound.
+The table holds Claude prices and the Gemini API prices that carry a stable id; Antigravity aliases such as `gemini-pro-orchestrator-neon` stay unpriced until their model is known.
+Gemini cache writes have no separate price today, so they count at the input price.
 The cost is an estimate at API list prices. It leaves out fast mode, batch discounts, regional pricing and web search.
 Subscription plans bill differently.
 

@@ -137,6 +137,10 @@ mod tests {
             p.cost("gemini-pro-orchestrator-neon", &tokens(1, 1, 0, 0, 0)),
             None
         );
+        assert_eq!(
+            p.cost("gemini-flash-worker-agy", &tokens(1, 1, 0, 0, 0)),
+            None
+        );
         assert_eq!(p.cost("claude-opus-5-9", &tokens(1, 1, 0, 0, 0)), None);
     }
 
@@ -151,6 +155,19 @@ mod tests {
             .unwrap();
         assert!((short - 0.01).abs() < 1e-9);
         assert!((long - 100_001.0 * 0.05 / 1e6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gemini_ids_are_priced_and_have_a_long_prompt_tier() {
+        let p = Pricing::load(None).unwrap();
+        let t = tokens(1_000_000, 1_000_000, 1_000_000, 0, 0);
+        let neon = p.cost("gemini-4-neon", &t).unwrap();
+        assert!((neon - (3.0 + 15.0 + 0.15)).abs() < 1e-9);
+        assert_eq!(p.cost("gemini-4-neon-high", &t), Some(neon));
+        let short = p.cost("gemini-3.1-pro-preview", &tokens(200_000, 0, 0, 0, 0));
+        let long = p.cost("gemini-3.1-pro-preview", &tokens(200_001, 0, 0, 0, 0));
+        assert!((short.unwrap() - 0.4).abs() < 1e-9);
+        assert!((long.unwrap() - 200_001.0 * 4.0 / 1e6).abs() < 1e-9);
     }
 
     #[test]
