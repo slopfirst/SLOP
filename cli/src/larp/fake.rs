@@ -895,6 +895,9 @@ mod tests {
             ("tank", &tank),
             ("cistern", &cistern),
         ];
+        let _serial = crate::proc::CANCEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         FakeBenchLink::spawn_sources(&sources).unwrap()
     }
 

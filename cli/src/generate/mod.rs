@@ -243,20 +243,13 @@ fn generate(
 ) -> Result<Generated> {
     let targets = targets(project, only)?;
 
-    quint.typecheck(spec, false)?;
-    // A fresh private folder, removed on drop. A shared, predictable path would
-    // let another user plant the IR that `--check` trusts.
-    let scratch = tempfile::tempdir().context("cannot create a temporary folder")?;
-    let ir_path = scratch.path().join("ir.json");
-    let map_path = scratch.path().join("map.json");
-    let parsed = quint.parse(spec, &ir_path, &map_path);
-    let read = |path: &Path| -> Result<Value> {
-        let text =
-            fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-        serde_json::from_str(&text).with_context(|| format!("cannot parse {}", path.display()))
+    quint.typecheck_once(spec)?;
+    let (ir_text, map_text) = quint.parse_texts(spec)?;
+    let json = |text: &str, what: &str| -> Result<Value> {
+        serde_json::from_str(text)
+            .with_context(|| format!("cannot parse the {what} of {}", spec.display()))
     };
-    let (ir, map_json) = parsed.and_then(|()| Ok((read(&ir_path)?, read(&map_path)?)))?;
-    drop(scratch);
+    let (ir, map_json) = (json(&ir_text, "IR")?, json(&map_text, "source map")?);
 
     let root = project
         .root

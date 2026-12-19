@@ -795,14 +795,8 @@ struct Calls {
 
 impl SystemIr {
     fn load(quint: &Quint, spec: &Path) -> Result<Self> {
-        let scratch = tempfile::tempdir().context("cannot create a temporary folder")?;
-        let ir_path = scratch.path().join("ir.json");
-        let map_path = scratch.path().join("map.json");
-        quint.parse(spec, &ir_path, &map_path)?;
-        let ir: Value = serde_json::from_str(
-            &std::fs::read_to_string(&ir_path).context("cannot read the system IR")?,
-        )
-        .context("cannot parse the system IR")?;
+        let (ir_text, _) = quint.parse_texts(spec)?;
+        let ir: Value = serde_json::from_str(&ir_text).context("cannot parse the system IR")?;
         let modules = ir["modules"]
             .as_array()
             .context("the system IR has no modules")?;

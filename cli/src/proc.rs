@@ -26,6 +26,10 @@ static CHILDREN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// Held by [`terminate`] from its first signal to its last.
 static SETTLING: Mutex<()> = Mutex::new(());
 
+/// Tests that cancel children or start some hold this, because the cancel flag is global.
+#[cfg(test)]
+pub(crate) static CANCEL_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 const CANCELLED_MESSAGE: &str = "the step was cancelled";
 
 /// Puts later children in their own process group, so [`cancel`] can kill them.
