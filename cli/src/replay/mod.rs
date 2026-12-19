@@ -373,11 +373,16 @@ pub(crate) fn divergence(
         .find(|n| n.name == node)
         .map(|n| n.lang)
         .ok_or_else(|| anyhow!("no node `{node}` in slop.toml"))?;
-    let own = match own_spec(project, trace, "of the LARP script")? {
-        Some((name, path)) => Some(own_logic(
-            project, quint, node, lang, trace, &name, &path, false,
+    let source = own_spec(project, trace, "of the LARP script")?;
+    let resolve = |path: &Path| project.root.join(path).canonicalize().ok();
+    let same_spec = source
+        .as_ref()
+        .is_some_and(|(_, path)| Some(path) == resolve(spec).as_ref());
+    let own = match &source {
+        Some((name, path)) if !same_spec => Some(own_logic(
+            project, quint, node, lang, trace, name, path, false,
         )?),
-        None => None,
+        _ => None,
     };
     let logic = replay(project, quint, spec, node, lang, trace)?;
     if let Some((k, fields)) = &logic.divergence {
@@ -386,7 +391,7 @@ pub(crate) fn divergence(
     // The boards run with the true inputs, so a step found with a tried
     // value would judge them against the wrong step. The logic of the
     // trace's own spec is exact: it made the trace, with the true inputs.
-    let same_logic = own.is_some_and(|own| own.code == logic.code);
+    let same_logic = same_spec || own.is_some_and(|own| own.code == logic.code);
     if !logic.unknown.is_empty() && !same_logic {
         return Err(unbound(node, &logic.unknown));
     }

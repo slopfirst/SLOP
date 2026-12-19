@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::error::Error;
 use std::ffi::OsString;
@@ -6,6 +7,7 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
@@ -85,6 +87,14 @@ pub struct Quint {
     program: PathBuf,
     root: PathBuf,
     quiet_stdout: bool,
+    memo: Mutex<Memo>,
+}
+
+/// What this run already asked Quint. A spec does not change during one run.
+#[derive(Default)]
+struct Memo {
+    typechecked: HashSet<PathBuf>,
+    parsed: HashMap<PathBuf, (String, String)>,
 }
 
 impl Quint {
@@ -95,6 +105,7 @@ impl Quint {
             program,
             root: root.to_path_buf(),
             quiet_stdout: QUIET_STDOUT.load(Ordering::Relaxed),
+            memo: Mutex::default(),
         })
     }
 
@@ -110,6 +121,36 @@ impl Quint {
         self.run_expect_success(args, verbose, || {
             format!("quint typecheck failed on {}", spec.display())
         })
+    }
+
+    /// Like `typecheck`, but asks Quint once per spec in this run.
+    pub fn typecheck_once(&self, spec: &Path) -> Result<()> {
+        let key = self.root.join(spec);
+        if self.memo.lock().unwrap().typechecked.contains(&key) {
+            return Ok(());
+        }
+        self.typecheck(spec, false)?;
+        self.memo.lock().unwrap().typechecked.insert(key);
+        Ok(())
+    }
+
+    /// The IR and the source map of `spec` as JSON text. Asks Quint once per spec in this run.
+    pub fn parse_texts(&self, spec: &Path) -> Result<(String, String)> {
+        let key = self.root.join(spec);
+        if let Some(hit) = self.memo.lock().unwrap().parsed.get(&key) {
+            return Ok(hit.clone());
+        }
+        // A fresh private folder, removed on drop: a shared path could be planted.
+        let scratch = tempfile::tempdir().context("cannot create a temporary folder")?;
+        let ir_path = scratch.path().join("ir.json");
+        let map_path = scratch.path().join("map.json");
+        self.parse(spec, &ir_path, &map_path)?;
+        let read = |path: &Path| {
+            fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
+        };
+        let texts = (read(&ir_path)?, read(&map_path)?);
+        self.memo.lock().unwrap().parsed.insert(key, texts.clone());
+        Ok(texts)
     }
 
     /// Writes the IR of `spec` to `ir` and its source map to `map`.

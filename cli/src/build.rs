@@ -1979,6 +1979,9 @@ project = "firmware/bench"
         let staging = dir.path().join("out/tank.tmp");
         fs::create_dir_all(&staging).unwrap();
 
+        let _serial = proc::CANCEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         proc::manage();
         proc::begin();
         let started = Instant::now();
