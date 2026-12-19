@@ -927,9 +927,9 @@ Git hooks in `.githooks/` run fast local checks before commits and pushes.
 - On `main` and the daily schedule, CI also runs `slow-e2e`: the full `tank_pump` v1 trace test and `slop check`.
 - Firmware builds (`idf.py`), `slop emu`, `slop prove` and `slop hw check` do not run in CI; run them locally and record the results in the pull request body.
 - `pre-commit` checks the staged files in a few seconds: no secret or key, `cargo fmt --check` for Rust, `quint typecheck` for Quint, a syntax check for JavaScript and Python, and `slop gen --check` when a spec, the manifest, the generator or a generated file changes.
-- `pre-push` shares `CARGO_TARGET_DIR` across worktrees under `.git/slop-target` and caches passing subtree hashes under `.git/slop-hook-cache` (set `SLOP_NO_HOOK_CACHE=1` to bypass).
-- For Rust changes, `pre-push` runs `cargo clippy`, `cargo test --bins` and only the integration test binaries for the changed modules; CI runs the full Rust test matrix.
-- `pre-push` also runs `pnpm --filter app test` for `app`, `node --test app-skills/validate.test.mjs` for `app-skills` or the MCP server, and `slop check` for `quint/` or `slop.toml`.
+- `pre-push` shares `CARGO_TARGET_DIR` across worktrees under `.git/slop-target` and caches passing subtree hashes under `.git/slop-hook-cache` when the checked paths are clean (set `SLOP_NO_HOOK_CACHE=1` to bypass).
+- For Rust changes, `pre-push` runs `cargo clippy`, `cargo test --bins` and the integration test binaries affected by the changed modules; CI runs the full Rust test matrix.
+- `pre-push` also runs `pnpm --filter app test` for `app`, `node --test app-skills/validate.test.mjs` for `app-skills`, the MCP server or Quint specs, and `slop check` for `quint/` or `slop.toml`.
 - The hooks print which `slop` binary they run. Rebuild it after a rebase.
 - A missing tool prints `skip:` and the reason. A hook never passes or fails silently.
 - Keep tests lean but hard on the rules. Run the minimal useful check first: build, then the fast tests of the part you changed. Add a test only when it guards a hard rule or a v0 interface. Do not overtest.

@@ -7,6 +7,26 @@ fail=0
 skip() { echo "skip: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 
+if [ ! -t 0 ]; then
+  head_sha=$(git rev-parse HEAD 2>/dev/null || echo "")
+  zero_sha="0000000000000000000000000000000000000000"
+  saw_stdin=0
+  has_push=0
+  while read -r local_ref local_sha _remote_ref _remote_sha; do
+    [ -n "${local_sha:-}" ] || continue
+    saw_stdin=1
+    [ "$local_sha" = "$zero_sha" ] && continue
+    has_push=1
+    if [ -n "$head_sha" ] && [ "$local_sha" != "$head_sha" ]; then
+      echo "FAIL: pre-push checks HEAD ($head_sha), not $local_ref ($local_sha); check out that commit or use --no-verify on a draft."
+      exit 1
+    fi
+  done
+  if [ "$saw_stdin" -eq 1 ] && [ "$has_push" -eq 0 ]; then
+    exit 0
+  fi
+fi
+
 git_common=$(cd "$(git rev-parse --git-common-dir)" && pwd)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$git_common/slop-target}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}"
@@ -14,10 +34,10 @@ cache_dir="$git_common/slop-hook-cache"
 mkdir -p "$cache_dir"
 
 if base=$(git merge-base HEAD origin/main 2>/dev/null); then
-  changed=$(git diff --name-only "$base" HEAD)
+  changed=$(git -c core.quotepath=off diff --name-only "$base" HEAD)
 else
   skip "no origin/main: checking every part"
-  changed=$(git ls-files)
+  changed=$(git -c core.quotepath=off ls-files)
 fi
 [ -n "$changed" ] || exit 0
 has() { printf '%s\n' "$changed" | grep -Eq "$1"; }
@@ -32,12 +52,14 @@ hash_stdin() {
   fi
 }
 
+hook_hash=$(hash_stdin < .githooks/pre-push 2>/dev/null || echo unknown)
+
 tree_key() {
   local tag=$1
   local extra=$2
   shift 2
   {
-    printf 'v1\n%s\n%s\n' "$tag" "$extra"
+    printf 'v2\n%s\n%s\n%s\n' "$tag" "$hook_hash" "$extra"
     local p
     for p in "$@"; do
       printf '%s=%s\n' "$p" "$(git rev-parse "HEAD:$p" 2>/dev/null || echo missing)"
@@ -45,12 +67,18 @@ tree_key() {
   } | hash_stdin
 }
 
+paths_dirty() {
+  [ -n "$(git status --porcelain --untracked-files=all -- "$@")" ]
+}
+
 cache_hit() {
-  [ -z "${SLOP_NO_HOOK_CACHE:-}" ] && [ -f "$cache_dir/$1-$2" ]
+  [ -z "${SLOP_NO_HOOK_CACHE:-}" ] && [ -n "${2:-}" ] && [ -f "$cache_dir/$1-$2" ]
 }
 
 cache_mark() {
-  : > "$cache_dir/$1-$2"
+  [ -n "${2:-}" ] || return 0
+  local tmp="$cache_dir/.tmp.$$.$RANDOM"
+  : > "$tmp" && mv -f "$tmp" "$cache_dir/$1-$2"
 }
 
 find_slop() {
@@ -76,30 +104,29 @@ select_rust_tests() {
   local f name
   while IFS= read -r f; do
     case "$f" in
-      cli/src/build.rs|cli/src/emu.rs|cli/src/hw.rs) bins+=(core) ;;
-      cli/src/config.rs) bins+=(core check gen trace devices prove) ;;
-      cli/src/devices.rs) bins+=(devices) ;;
-      cli/src/exit.rs) bins+=(core check prove json ledger) ;;
-      cli/src/generate/dot.rs) bins+=(diagrams gen) ;;
-      cli/src/generate/rust.rs) bins+=(rust_gen gen) ;;
-      cli/src/generate/*) bins+=(gen diagrams json replay) ;;
-      cli/src/json_out.rs) bins+=(json check trace gen) ;;
-      cli/src/larp/script.rs|cli/src/larp/itf.rs) bins+=(larp_script larp trace) ;;
-      cli/src/larp/*) bins+=(larp larp_script) ;;
-      cli/src/ledger.rs) bins+=(ledger) ;;
+      cli/src/emu.rs|cli/src/hw.rs) bins+=(core) ;;
+      cli/src/devices.rs) bins+=(devices larp report mcp) ;;
+      cli/src/generate/dot.rs) bins+=(diagrams gen json mcp rust_gen trace) ;;
+      cli/src/generate/rust.rs) bins+=(rust_gen gen replay json mcp) ;;
+      cli/src/json_out.rs) bins+=(json check trace gen diagrams rust_gen replay usage mcp ledger larp_script) ;;
+      cli/src/larp/*) bins+=(larp larp_script trace json mcp) ;;
       cli/src/mcp/*) bins+=(mcp) ;;
       cli/src/ota.rs|firmware/common/slop_ota/*) bins+=(ota) ;;
-      cli/src/proc.rs) bins+=(mcp larp check) ;;
-      cli/src/prove.rs) bins+=(prove) ;;
-      cli/src/quint.rs) bins+=(check gen trace diagrams replay json) ;;
-      cli/src/replay/*) bins+=(replay rust_gen larp json) ;;
+      cli/src/prove.rs) bins+=(prove ledger) ;;
+      cli/src/replay/*) bins+=(replay rust_gen larp larp_script trace json mcp) ;;
       cli/src/report.rs) bins+=(report mcp) ;;
       cli/src/usage/*) bins+=(usage) ;;
+      cli/tests/common/*|cli/tests/fixtures/*|cli/tests/*/*.rs)
+        all=1
+        ;;
       cli/tests/*.rs)
         name=$(basename "$f" .rs)
         bins+=("$name")
         ;;
-      cli/src/main.rs|Cargo.toml|Cargo.lock|cli/Cargo.toml|cli/tests/common/*|cli/tests/fixtures/*)
+      cli/src/main.rs|cli/src/build.rs|cli/src/config.rs|cli/src/exit.rs|cli/src/ledger.rs|cli/src/proc.rs|cli/src/quint.rs|cli/src/generate/*)
+        all=1
+        ;;
+      Cargo.toml|Cargo.lock|cli/Cargo.toml|.cargo/*|quint/*|slop.toml|firmware/*/components/logic/*|firmware/*/components/plant/*|firmware/*/src/logic.rs)
         all=1
         ;;
       cli/*)
@@ -119,50 +146,57 @@ select_rust_tests() {
   printf '%s\n' "${bins[@]}" | sort -u | paste -sd ' ' -
 }
 
-if has '^(cli/|Cargo\.(toml|lock)$|firmware/common/slop_ota/)'; then
+if has '^(cli/|Cargo\.(toml|lock)$|\.cargo/|firmware/common/slop_ota/)'; then
   if [ ! -f Cargo.toml ]; then skip "cargo: no Cargo.toml yet"
   elif ! command -v cargo >/dev/null; then skip "cargo: cargo not found"
   else
-    selected=$(select_rust_tests)
-    rustc_ver=$(rustc -V 2>/dev/null || echo unknown)
-    quint_ver=$({ [ -n "$quint" ] && "$quint" --version 2>/dev/null; } || echo none)
-    rust_key=$(tree_key rust "$rustc_ver|$quint_ver|$selected" cli Cargo.toml Cargo.lock firmware/common/slop_ota slop.toml quint)
-    if cache_hit rust "$rust_key"; then
-      echo "cached: rust (${rust_key:0:12})"
+    rust_paths=(cli Cargo.toml Cargo.lock .cargo firmware/common/slop_ota firmware/controller/components/logic firmware/tank/components/logic firmware/cistern/components/logic firmware/bench/components/plant slop.toml quint)
+    if paths_dirty "${rust_paths[@]}"; then
+      bad "rust: uncommitted changes in checked paths; commit or stash before pushing"
     else
-      rust_ok=1
-      cargo clippy --all-targets -- -D warnings || { bad "cargo clippy"; rust_ok=0; }
-      if [ "$selected" = "ALL" ]; then
-        echo "rust tests: all fast binaries (full suite runs in CI)"
-        test_args=(--bins)
-        for tf in cli/tests/*.rs; do
-          tname=$(basename "$tf" .rs)
-          [ "$tname" = "larp_script" ] && continue
-          test_args+=(--test "$tname")
-        done
-        cargo test "${test_args[@]}" -- --test-threads=2 || { bad "cargo test"; rust_ok=0; }
-        cargo test --test larp_script -- --skip trace_writes_itf_and_larp_script_matching_committed_v1 --test-threads=2 || { bad "cargo test larp_script"; rust_ok=0; }
-      elif [ "$selected" = "BINS_ONLY" ]; then
-        echo "rust tests: --bins (full suite runs in CI)"
-        cargo test --bins -- --test-threads=2 || { bad "cargo test"; rust_ok=0; }
+      selected=$(select_rust_tests)
+      rustc_ver=$(rustc -V 2>/dev/null || echo unknown)
+      quint_ver=$({ [ -n "$quint" ] && "$quint" --version 2>/dev/null; } || echo none)
+      rust_key=$(tree_key rust "$rustc_ver|$quint_ver|skip=${SLOP_SKIP_TOOL_TESTS:-0}|$selected" "${rust_paths[@]}")
+      if cache_hit rust "$rust_key"; then
+        echo "cached: rust (${rust_key:0:12})"
       else
-        test_args=(--bins)
-        run_larp_script=0
-        for tname in $selected; do
-          [ -f "cli/tests/$tname.rs" ] || continue
-          if [ "$tname" = "larp_script" ]; then
-            run_larp_script=1
-          else
+        rust_ok=1
+        cargo clippy --all-targets -- -D warnings || { bad "cargo clippy"; rust_ok=0; }
+        if [ "$selected" = "ALL" ]; then
+          echo "rust tests: all fast binaries (full suite runs in CI)"
+          test_args=(--bins)
+          for tf in cli/tests/*.rs; do
+            tname=$(basename "$tf" .rs)
+            [ "$tname" = "larp_script" ] && continue
             test_args+=(--test "$tname")
-          fi
-        done
-        echo "rust tests: ${test_args[*]}$([ "$run_larp_script" -eq 1 ] && echo ' --test larp_script(fast)') (full suite runs in CI)"
-        cargo test "${test_args[@]}" -- --test-threads=2 || { bad "cargo test"; rust_ok=0; }
-        if [ "$run_larp_script" -eq 1 ]; then
+          done
+          cargo test "${test_args[@]}" -- --test-threads=2 || { bad "cargo test"; rust_ok=0; }
           cargo test --test larp_script -- --skip trace_writes_itf_and_larp_script_matching_committed_v1 --test-threads=2 || { bad "cargo test larp_script"; rust_ok=0; }
+        elif [ "$selected" = "BINS_ONLY" ]; then
+          echo "rust tests: --bins (full suite runs in CI)"
+          cargo test --bins -- --test-threads=2 || { bad "cargo test"; rust_ok=0; }
+        else
+          test_args=(--bins)
+          run_larp_script=0
+          for tname in $selected; do
+            [ -f "cli/tests/$tname.rs" ] || continue
+            if [ "$tname" = "larp_script" ]; then
+              run_larp_script=1
+            else
+              test_args+=(--test "$tname")
+            fi
+          done
+          echo "rust tests: ${test_args[*]}$([ "$run_larp_script" -eq 1 ] && echo ' --test larp_script(fast)') (full suite runs in CI)"
+          cargo test "${test_args[@]}" -- --test-threads=2 || { bad "cargo test"; rust_ok=0; }
+          if [ "$run_larp_script" -eq 1 ]; then
+            cargo test --test larp_script -- --skip trace_writes_itf_and_larp_script_matching_committed_v1 --test-threads=2 || { bad "cargo test larp_script"; rust_ok=0; }
+          fi
+        fi
+        if [ "$rust_ok" -eq 1 ] && [ "${SLOP_SKIP_TOOL_TESTS:-0}" != "1" ]; then
+          cache_mark rust "$rust_key"
         fi
       fi
-      [ "$rust_ok" -eq 1 ] && cache_mark rust "$rust_key"
     fi
   fi
 fi
@@ -171,33 +205,45 @@ for pkg in app; do
   has "^($pkg/|package\.json$|pnpm-(lock|workspace)\.yaml$)" || continue
   if [ ! -f "$pkg/package.json" ]; then continue
   elif [ ! -d "$pkg/node_modules" ]; then skip "$pkg: run pnpm install"
+  elif ! command -v pnpm >/dev/null; then skip "$pkg: pnpm not found"
   else
-    node_ver=$(node -v 2>/dev/null || echo unknown)
-    app_key=$(tree_key "$pkg" "$node_ver" "$pkg" package.json pnpm-lock.yaml pnpm-workspace.yaml)
-    if cache_hit "$pkg" "$app_key"; then
-      echo "cached: $pkg (${app_key:0:12})"
+    app_paths=("$pkg" package.json pnpm-lock.yaml pnpm-workspace.yaml)
+    if paths_dirty "${app_paths[@]}"; then
+      bad "$pkg: uncommitted changes in checked paths; commit or stash before pushing"
     else
-      app_ok=1
-      pnpm --filter "$pkg" run --if-present typecheck || { bad "$pkg typecheck"; app_ok=0; }
-      pnpm --filter "$pkg" run --if-present test || { bad "$pkg test"; app_ok=0; }
-      [ "$app_ok" -eq 1 ] && cache_mark "$pkg" "$app_key"
+      node_ver=$(node -v 2>/dev/null || echo unknown)
+      app_key=$(tree_key "$pkg" "$node_ver" "${app_paths[@]}")
+      if cache_hit "$pkg" "$app_key"; then
+        echo "cached: $pkg (${app_key:0:12})"
+      else
+        app_ok=1
+        pnpm --filter "$pkg" run --if-present typecheck || { bad "$pkg typecheck"; app_ok=0; }
+        pnpm --filter "$pkg" run --if-present test || { bad "$pkg test"; app_ok=0; }
+        [ "$app_ok" -eq 1 ] && cache_mark "$pkg" "$app_key"
+      fi
     fi
   fi
 done
 
-if has '^(app-skills/|cli/src/mcp/|\.claude-plugin/|\.mcp\.json$)'; then
+if has '^(app-skills/|cli/src/mcp/|\.claude-plugin/|\.mcp\.json$|quint/|cli/tests/fixtures/thermostat/|package\.json$|pnpm-lock\.yaml$)'; then
   if [ -z "$quint" ]; then skip "app-skills: run pnpm install"
+  elif ! command -v node >/dev/null; then skip "app-skills: node not found"
   else
-    node_ver=$(node -v 2>/dev/null || echo unknown)
-    quint_ver=$("$quint" --version 2>/dev/null || echo unknown)
-    skills_key=$(tree_key app-skills "$node_ver|$quint_ver" app-skills cli/src/mcp .claude-plugin .mcp.json)
-    if cache_hit app-skills "$skills_key"; then
-      echo "cached: app-skills (${skills_key:0:12})"
+    skills_paths=(app-skills cli/src/mcp .claude-plugin .mcp.json quint cli/tests/fixtures/thermostat package.json pnpm-lock.yaml)
+    if paths_dirty "${skills_paths[@]}"; then
+      bad "app-skills: uncommitted changes in checked paths; commit or stash before pushing"
     else
-      if node --test app-skills/validate.test.mjs; then
-        cache_mark app-skills "$skills_key"
+      node_ver=$(node -v 2>/dev/null || echo unknown)
+      quint_ver=$("$quint" --version 2>/dev/null || echo unknown)
+      skills_key=$(tree_key app-skills "$node_ver|$quint_ver" "${skills_paths[@]}")
+      if cache_hit app-skills "$skills_key"; then
+        echo "cached: app-skills (${skills_key:0:12})"
       else
-        bad "app-skills"
+        if node --test app-skills/validate.test.mjs; then
+          cache_mark app-skills "$skills_key"
+        else
+          bad "app-skills"
+        fi
       fi
     fi
   fi
@@ -208,16 +254,22 @@ if has '^(quint/|slop\.toml$)'; then
   if [ ! -f slop.toml ]; then skip "slop check: no slop.toml yet"
   elif [ -z "$slop" ]; then skip "slop check: build slop first (cargo build)"
   else
-    quint_ver=$({ [ -n "$quint" ] && "$quint" --version 2>/dev/null; } || echo unknown)
-    quint_key=$(tree_key quint "$quint_ver" quint slop.toml)
-    if cache_hit quint "$quint_key"; then
-      echo "cached: slop check (${quint_key:0:12})"
+    quint_paths=(quint slop.toml)
+    if paths_dirty "${quint_paths[@]}"; then
+      bad "slop check: uncommitted changes in checked paths; commit or stash before pushing"
     else
-      echo "slop check with $slop"
-      if "$slop" check; then
-        cache_mark quint "$quint_key"
+      quint_ver=$({ [ -n "$quint" ] && "$quint" --version 2>/dev/null; } || echo unknown)
+      slop_hash=$(hash_stdin < "$slop" 2>/dev/null || echo unknown)
+      quint_key=$(tree_key quint "$quint_ver|$slop_hash" "${quint_paths[@]}")
+      if cache_hit quint "$quint_key"; then
+        echo "cached: slop check (${quint_key:0:12})"
       else
-        bad "slop check"
+        echo "slop check with $slop"
+        if "$slop" check; then
+          cache_mark quint "$quint_key"
+        else
+          bad "slop check"
+        fi
       fi
     fi
   fi
