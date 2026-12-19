@@ -1,6 +1,6 @@
 {
   "version": "2026-12-19",
-  "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing and https://aistudio.google.com/docs/pricing",
   "unit": "USD per million tokens",
   "models": [
     { "ids": ["claude-fable-5-2", "claude-mythos-5-2"], "input": 8, "cache_write_5m": 10, "cache_write_1h": 16, "cache_read": 0.2, "output": 40 },
@@ -16,6 +16,16 @@
       "ids": ["claude-haiku-5-5"], "input": 0.1, "cache_write_5m": 0.125, "cache_write_1h": 0.2, "cache_read": 0.01, "output": 0.5,
       "long_prompt": { "above_tokens": 100000, "input": 0.5, "cache_write_5m": 0.625, "cache_write_1h": 1, "cache_read": 0.05, "output": 2.5 }
     },
-    { "ids": ["claude-haiku-4-5"], "input": 1, "cache_write_5m": 1.25, "cache_write_1h": 2, "cache_read": 0.1, "output": 5 }
+    { "ids": ["claude-haiku-4-5"], "input": 1, "cache_write_5m": 1.25, "cache_write_1h": 2, "cache_read": 0.1, "output": 5 },
+    { "ids": ["gemini-4-carbon"], "input": 4, "cache_write_5m": 4, "cache_write_1h": 4, "cache_read": 0.2, "output": 20 },
+    { "ids": ["gemini-4-neon", "gemini-4-neon-high"], "input": 3, "cache_write_5m": 3, "cache_write_1h": 3, "cache_read": 0.15, "output": 15 },
+    { "ids": ["gemini-helium", "gemini-4-hydrogen"], "input": 1.5, "cache_write_5m": 1.5, "cache_write_1h": 1.5, "cache_read": 0.075, "output": 7.5 },
+    { "ids": ["gemini-3.5-flash-lite"], "input": 0.3, "cache_write_5m": 0.3, "cache_write_1h": 0.3, "cache_read": 0.03, "output": 2.5 },
+    { "ids": ["gemini-3.1-flash-lite"], "input": 0.25, "cache_write_5m": 0.25, "cache_write_1h": 0.25, "cache_read": 0.025, "output": 1.5 },
+    { "ids": ["gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools"], "input": 2, "cache_write_5m": 2, "cache_write_1h": 2, "cache_read": 0.2, "output": 12,
+      "long_prompt": { "above_tokens": 200000, "input": 4, "cache_write_5m": 4, "cache_write_1h": 4, "cache_read": 0.4, "output": 18 }
+    },
+    { "ids": ["gemini-3-flash-preview"], "input": 0.5, "cache_write_5m": 0.5, "cache_write_1h": 0.5, "cache_read": 0.05, "output": 3 },
+    { "ids": ["gemini-2.5-flash-lite"], "input": 0.1, "cache_write_5m": 0.1, "cache_write_1h": 0.1, "cache_read": 0.01, "output": 0.4 }
   ]
 }
