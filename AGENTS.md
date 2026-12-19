@@ -45,7 +45,7 @@ Scope:
 ## Status
 
 See [How to work](#how-to-work) for the issue and pull request flow.
-The commands below show the full interface. These run today: `slop check`, `slop trace`, `slop hw check`, `slop gen`, `slop build`, `slop emu`, `slop devices`, `slop replay`, `slop larp`, `slop ota`, `slop report`, `slop mcp` and `slop prove` (beta).
+The commands below show the full interface. These run today: `slop check`, `slop trace`, `slop hw check`, `slop gen`, `slop build`, `slop emu`, `slop devices`, `slop replay`, `slop larp`, `slop ota`, `slop report`, `slop usage`, `slop mcp` and `slop prove` (beta).
 The website is live at <https://slopfirst.com>. Its source lives in its own repository.
 `slop trace` writes the ITF trace and its LARP script.
 `slop larp` replays the script on the boards.
@@ -332,7 +332,7 @@ The `slop` CLI is the one entry point for the pipeline.
 It reads `slop.toml` and calls `quint`, `idf.py` and `cargo` as child processes.
 The MCP server (`slop mcp`) exposes most steps as tools: `check`, `trace`, `generate`, `generate_check`, `build`, `replay_host`, `report_sign`, `report_verify` and `ask_user`.
 `devices` and `larp` are stubs that answer "not available yet", because `slop mcp` opens no serial port.
-There is no MCP tool for `prove`, `hw check`, `emu` or `ota`. Run them from the CLI.
+There is no MCP tool for `prove`, `hw check`, `emu`, `ota` or `usage`. Run them from the CLI.
 Use `cargo run -p slop -- <command>`, or install the binary with `cargo install --path cli` after the maintainer agrees.
 `slop` reads the nearest `slop.toml` in the current folder or a parent.
 `--config <file>` reads another manifest.
@@ -360,6 +360,8 @@ slop replay host <trace> --node controller          # run the trace on the node 
 slop larp <trace> --bench <port>                    # replay on the real boards
 slop ota <node> --port <port> <app.bin>             # serial OTA into the running app of one node
 slop report sign --node <node> | verify             # signed report for one board
+slop usage [--round <id>] [--out <file>]            # tokens and estimated cost of the agent sessions (see Usage)
+slop usage --rollup <usage.json>...                 # sum per-audit reports into one round report
 slop mcp                                            # MCP server on stdio
 ```
 
@@ -410,6 +412,31 @@ rclone copy <root> r2:<bucket>/slop/runs                                   # rcl
 To query, for example with DuckDB: `SELECT * FROM read_json_auto('s3://<bucket>/slop/runs/v1/*/*.jsonl', hive_partitioning = true)`.
 
 `cargo test` and `cargo run` write under `target/slop-runs` (`.cargo/config.toml`). The observability dashboard (slopfirst/slopservability, private) reads these lines from its `runs/` folder or from the `run.steps` of a stamp.
+
+### Usage
+
+`slop usage` reads the logs of the agent and sums tokens and estimated cost per role, audit and round.
+It reads only your own logs.
+The report holds no local path and no raw session id: a run holds the first 12 hex characters of the SHA-256 of the id.
+An error message can name a local path.
+`--harness claude-code` (default) reads `~/.claude/projects/<folder>/` (or `$CLAUDE_CONFIG_DIR`) for `--project` or the current folder.
+It takes the newest session with its subagent logs. `--session <file|id>` picks others.
+`--harness antigravity` reads `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl`.
+It takes the newest conversation, or `--session <file|folder>`.
+Antigravity logs no folder and no cache writes, so give the file when you run more than one project.
+A subagent brief that holds a line `SLOP-AUDIT-TRACE: <round> | <owner/repo> | <role>` ties that subagent to an audit.
+`--round` keeps the tagged subagents and the lead requests from the launch of the first one to the last one.
+`--target` keeps one audit and drops the lead.
+Untagged subagents count as role `other`, the main session as `lead`.
+A request that a log repeats counts once, with its largest output count.
+Cache writes of 5 minutes and of 1 hour have separate prices, so `cache_write_1h` is part of `cache_write`.
+`--out <file>` writes the report (`usage.json`, `schema_version` 1). `--json` prints it in the envelope.
+`--rollup <file>...` sums reports of one round and counts a run once. It adds the cost per `CONFIRMED` audit.
+A run is the key `session_ref`, `agent_ref` and model, so two reports of one session with different `--since` values do not add up: do not mix them.
+The prices live in `cli/src/usage/pricing.json` with a `version`. `--pricing <file>` overrides them.
+A model without a price gives `null` and `cost_complete: false`: the total is then a lower bound.
+The cost is an estimate at API list prices. It leaves out fast mode, batch discounts, regional pricing and web search.
+Subscription plans bill differently.
 
 ### JSON output
 

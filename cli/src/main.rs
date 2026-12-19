@@ -18,6 +18,7 @@ mod prove;
 mod quint;
 mod replay;
 mod report;
+mod usage;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -139,6 +140,8 @@ pub enum Cmd {
         #[arg(long, value_name = "PORT")]
         bench: String,
     },
+    /// Tokens and estimated cost of agent sessions, per audit and audit round
+    Usage(usage::UsageArgs),
     /// Send an app image to a node over its console port, into the running app
     Ota {
         /// Node name from slop.toml
@@ -339,6 +342,7 @@ fn run(cli: &Cli) -> Result<()> {
             trace.clone(),
             bench.clone(),
         ),
+        Cmd::Usage(args) => usage::run(args),
         Cmd::Ota {
             node,
             port,
