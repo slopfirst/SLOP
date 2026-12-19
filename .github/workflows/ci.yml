@@ -102,11 +102,15 @@ jobs:
           node-version: 24
           cache: pnpm
       - name: Cache Quint evaluator
+        id: quint-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.quint
-          key: quint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: quint-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Warm Quint evaluator
+        if: steps.quint-cache.outputs.cache-hit != 'true'
+        run: ./node_modules/.bin/quint run cli/tests/fixtures/thermostat/quint/thermostat/system_v2.qnt --max-samples=1 --max-steps=1
       - name: Run unit tests and core integration tests
         env:
           QUINT: ${{ github.workspace }}/node_modules/.bin/quint
@@ -115,7 +119,7 @@ jobs:
           for f in cli/tests/*.rs; do
             name=$(basename "$f" .rs)
             case "$name" in
-              replay|rust_gen|larp|larp_script) continue ;;
+              replay|rust_gen|larp_script) continue ;;
               *) tests+=(--test "$name") ;;
             esac
           done
@@ -146,15 +150,19 @@ jobs:
           node-version: 24
           cache: pnpm
       - name: Cache Quint evaluator
+        id: quint-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.quint
-          key: quint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: quint-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Run replay, Rust generator and fake-bench LARP tests
+      - name: Warm Quint evaluator
+        if: steps.quint-cache.outputs.cache-hit != 'true'
+        run: ./node_modules/.bin/quint run cli/tests/fixtures/thermostat/quint/thermostat/system_v2.qnt --max-samples=1 --max-steps=1
+      - name: Run replay and Rust generator tests
         env:
           QUINT: ${{ github.workspace }}/node_modules/.bin/quint
-        run: cargo test --test replay --test rust_gen --test larp
+        run: cargo test --test replay --test rust_gen
 
   js-and-skills:
     needs: changes
@@ -199,11 +207,15 @@ jobs:
           node-version: 24
           cache: pnpm
       - name: Cache Quint evaluator
+        id: quint-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.quint
-          key: quint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: quint-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Warm Quint evaluator
+        if: steps.quint-cache.outputs.cache-hit != 'true'
+        run: ./node_modules/.bin/quint run cli/tests/fixtures/thermostat/quint/thermostat/system_v2.qnt --max-samples=1 --max-steps=1
       - name: Run slow tank_pump e2e tests and full spec check
         env:
           QUINT: ${{ github.workspace }}/node_modules/.bin/quint
