@@ -431,6 +431,7 @@ A subagent brief that holds a line `SLOP-AUDIT-TRACE: <round> | <owner/repo> | <
 Untagged subagents count as role `other`, the main session as `lead`.
 A request that a log repeats counts once, with its largest output count.
 Cache writes of 5 minutes and of 1 hour have separate prices, so `cache_write_1h` is part of `cache_write`.
+Reasoning or thinking tokens are reported as `reasoning`, which is part of `output` and billed at the output rate.
 `--out <file>` writes the report (`usage.json`, `schema_version` 1). `--json` prints it in the envelope.
 `--rollup <file>...` sums reports of one round and counts a run once. It adds the cost per `CONFIRMED` audit.
 A run is the key `session_ref`, `agent_ref` and model, so two reports of one session with different `--since` values do not add up: do not mix them.

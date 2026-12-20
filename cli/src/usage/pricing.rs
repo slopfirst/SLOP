@@ -83,14 +83,17 @@ impl Pricing {
     }
 }
 
-/// `claude-opus-4-5-20251101`, `claude-opus-4-5@20251101` and `claude-opus-4-5[1m]` all price as `claude-opus-4-5`.
+/// `claude-opus-4-5-20251101`, `claude-opus-4-5@20251101` and `claude-opus-4-5[1m]` all price as
+/// `claude-opus-4-5`; effort-suffixed ids such as `gemini-4-neon-medium` price as `gemini-4-neon`.
 fn normalize(model: &str) -> String {
     let id = model.to_ascii_lowercase();
     let id = id.split(['@', '[']).next().unwrap_or_default();
+    let id = match id.rsplit_once('-') {
+        Some((head, tail)) if tail.len() == 8 && tail.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => id,
+    };
     match id.rsplit_once('-') {
-        Some((head, tail)) if tail.len() == 8 && tail.bytes().all(|b| b.is_ascii_digit()) => {
-            head.to_string()
-        }
+        Some((head, "minimal" | "low" | "medium" | "high" | "xhigh")) => head.to_string(),
         _ => id.to_string(),
     }
 }
@@ -103,6 +106,7 @@ mod tests {
         Tokens {
             input,
             output,
+            reasoning: 0,
             cache_read: read,
             cache_write_5m: w5,
             cache_write_1h: w1,
@@ -112,7 +116,9 @@ mod tests {
     #[test]
     fn prices_each_token_kind_apart() {
         let p = Pricing::load(None).unwrap();
-        let t = tokens(1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000);
+        let mut t = tokens(1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000);
+        // Reasoning tokens are a subset of output and must not be billed twice.
+        t.reasoning = 400_000;
         let cost = p.cost("claude-opus-5-5", &t).unwrap();
         assert!((cost - (4.0 + 20.0 + 0.2 + 5.0 + 8.0)).abs() < 1e-9);
     }
@@ -160,8 +166,18 @@ mod tests {
         let t = tokens(1_000_000, 1_000_000, 1_000_000, 0, 0);
         let neon = p.cost("gemini-4-neon", &t).unwrap();
         assert!((neon - (3.0 + 15.0 + 0.15)).abs() < 1e-9);
-        assert_eq!(p.cost("gemini-4-neon-high", &t), Some(neon));
-        assert_eq!(p.cost("gemini-pro-orchestrator-neon", &t), Some(neon));
+        for id in [
+            "gemini-4-neon-low",
+            "gemini-4-neon-medium",
+            "gemini-4-neon-high",
+            "gemini-4-neon-xhigh",
+            "gemini-pro-orchestrator-neon",
+        ] {
+            assert_eq!(p.cost(id, &t), Some(neon), "{id}");
+        }
+        let carbon = p.cost("gemini-4-carbon", &t).unwrap();
+        assert_eq!(p.cost("gemini-4-carbon-high", &t), Some(carbon));
+        assert_eq!(p.cost("gemini-4-argon", &t), Some(carbon));
         let hydrogen = p.cost("gemini-4-hydrogen", &t).unwrap();
         assert_eq!(p.cost("gemini-flash-worker-agy", &t), Some(hydrogen));
         let short = p.cost("gemini-3.1-pro-preview", &tokens(200_000, 0, 0, 0, 0));

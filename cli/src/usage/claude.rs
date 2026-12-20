@@ -152,7 +152,11 @@ pub fn load(
             continue;
         };
         match by_key.get(&key) {
-            Some(&at) if requests[at].1.tokens.output >= request.tokens.output => {}
+            Some(&at)
+                if (
+                    requests[at].1.tokens.output,
+                    requests[at].1.tokens.reasoning,
+                ) >= (request.tokens.output, request.tokens.reasoning) => {}
             Some(&at) => requests[at].1 = request,
             None => {
                 by_key.insert(key.clone(), requests.len());
@@ -187,16 +191,7 @@ fn request_of(v: &Value, fallback: &str) -> Option<(String, Request)> {
     let message = &v["message"];
     let model = message["model"].as_str().filter(|m| !m.starts_with('<'))?;
     let usage = &message["usage"];
-    let n = |x: &Value| x.as_u64().unwrap_or(0);
-    let write = n(&usage["cache_creation_input_tokens"]);
-    let write_1h = n(&usage["cache_creation"]["ephemeral_1h_input_tokens"]).min(write);
-    let tokens = Tokens {
-        input: n(&usage["input_tokens"]),
-        output: n(&usage["output_tokens"]),
-        cache_read: n(&usage["cache_read_input_tokens"]),
-        cache_write_5m: write - write_1h,
-        cache_write_1h: write_1h,
-    };
+    let tokens = tokens_of(usage);
     if tokens.is_empty() {
         return None;
     }
@@ -213,4 +208,36 @@ fn request_of(v: &Value, fallback: &str) -> Option<(String, Request)> {
             tokens,
         },
     ))
+}
+
+fn tokens_of(usage: &Value) -> Tokens {
+    if let Some(iters) = usage["iterations"].as_array()
+        && iters.iter().any(|it| it["type"] == "compaction")
+    {
+        let mut total = Tokens::default();
+        for it in iters {
+            total.add(&single_tokens_of(it));
+        }
+        return total;
+    }
+    single_tokens_of(usage)
+}
+
+fn single_tokens_of(u: &Value) -> Tokens {
+    let n = |x: &Value| x.as_u64().unwrap_or(0);
+    let output = n(&u["output_tokens"]);
+    let details = &u["output_tokens_details"];
+    let reasoning = n(&details["thinking_tokens"])
+        .max(n(&details["reasoning_tokens"]))
+        .min(output);
+    let write = n(&u["cache_creation_input_tokens"]);
+    let write_1h = n(&u["cache_creation"]["ephemeral_1h_input_tokens"]).min(write);
+    Tokens {
+        input: n(&u["input_tokens"]),
+        output,
+        reasoning,
+        cache_read: n(&u["cache_read_input_tokens"]),
+        cache_write_5m: write - write_1h,
+        cache_write_1h: write_1h,
+    }
 }

@@ -347,3 +347,116 @@ fn a_time_filter_rejects_a_loose_time() {
     );
     assert_eq!(out.status.code(), Some(1));
 }
+
+#[test]
+fn thinking_tokens_and_compaction_iterations_are_recorded_without_double_billing() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("projects").join("-work-comp");
+    fs::create_dir_all(&project).unwrap();
+    let log = lines(&[
+        // Two chunks for the same request with equal output: the second carries thinking_tokens.
+        assistant(
+            "t1",
+            "2026-12-20T10:00:00.000Z",
+            "claude-opus-5-5",
+            json!({"input_tokens": 100, "output_tokens": 500}),
+        ),
+        assistant(
+            "t1",
+            "2026-12-20T10:00:01.000Z",
+            "claude-opus-5-5",
+            json!({
+                "input_tokens": 100,
+                "output_tokens": 500,
+                "output_tokens_details": {"thinking_tokens": 300}
+            }),
+        ),
+        // A compaction response: top-level usage omits the compaction iteration; iterations sums both.
+        assistant(
+            "c1",
+            "2026-12-20T10:05:00.000Z",
+            "claude-opus-5-5",
+            json!({
+                "input_tokens": 200,
+                "output_tokens": 400,
+                "iterations": [
+                    {
+                        "type": "compaction",
+                        "input_tokens": 1000,
+                        "output_tokens": 250,
+                        "cache_read_input_tokens": 50000,
+                        "cache_creation_input_tokens": 0
+                    },
+                    {
+                        "type": "message",
+                        "input_tokens": 200,
+                        "output_tokens": 400,
+                        "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 1000,
+                        "cache_creation": {"ephemeral_1h_input_tokens": 1000},
+                        "output_tokens_details": {"thinking_tokens": 150}
+                    }
+                ]
+            }),
+        ),
+    ]);
+    fs::write(project.join(format!("{SESSION}.jsonl")), log).unwrap();
+    let report_path = dir.path().join("usage.json");
+    let out = slop(
+        dir.path(),
+        &[
+            "usage",
+            "--json",
+            "--project",
+            "/work/comp",
+            "--out",
+            report_path.to_str().unwrap(),
+        ],
+    );
+    let doc = json_of(&out)["usage"].clone();
+    let t = &doc["totals"]["tokens"];
+    assert_eq!(t["input"], 1300);
+    assert_eq!(t["output"], 1150);
+    assert_eq!(t["reasoning"], 450);
+    assert_eq!(t["cache_read"], 50_000);
+    assert_eq!(t["cache_write"], 1000);
+    assert_eq!(t["cache_write_1h"], 1000);
+    // Opus 5.5: 1300*4 + 1150*20 + 50000*0.2 + 1000*8 = 46200 / 1e6 = $0.0462 (no double bill on reasoning).
+    let cost = doc["totals"]["estimated_cost_usd"].as_f64().unwrap();
+    assert!((cost - 0.0462).abs() < 1e-6, "{cost}");
+
+    // Rollup preserves reasoning tokens.
+    let rolled = slop(
+        dir.path(),
+        &["usage", "--json", "--rollup", report_path.to_str().unwrap()],
+    );
+    let rolled_doc = json_of(&rolled)["usage"].clone();
+    assert_eq!(rolled_doc["totals"]["tokens"]["reasoning"], 450);
+}
+
+#[test]
+fn antigravity_effort_suffixed_model_is_priced() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("transcript.jsonl");
+    let entries = lines(&[
+        json!({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-medium", "input_tokens": 1_000_000,
+               "cache_read_tokens": 0, "output_tokens": 0, "created_at": "2026-12-20T08:00:00Z"})
+        .to_string(),
+    ]);
+    fs::write(&file, entries).unwrap();
+    let out = slop(
+        dir.path(),
+        &[
+            "usage",
+            "--json",
+            "--harness",
+            "antigravity",
+            "--session",
+            file.to_str().unwrap(),
+        ],
+    );
+    let doc = json_of(&out)["usage"].clone();
+    assert_eq!(doc["totals"]["cost_complete"], true);
+    let cost = doc["totals"]["estimated_cost_usd"].as_f64().unwrap();
+    assert!((cost - 3.0).abs() < 1e-6, "{cost}");
+}
