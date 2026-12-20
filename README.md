@@ -87,11 +87,11 @@ Each result gets a SLOP stamp in [#98](https://github.com/slopfirst/SLOP/issues/
 Refuted results get a stamp too.
 Rule 11 in [AGENTS.md](AGENTS.md#hard-rules) says what may go upstream.
 
-Stars and PR states below are live badges. The numbers in the card above are from 2026-12-18.
+Stars and PR states below are live badges. The card above carries its snapshot date.
 
 ### Merged upstream
 
-Fixes merged in projects with 1,000 or more GitHub stars, most stars first.
+Fixes merged upstream, most stars first.
 Each merged fix gets a printed receipt on [slopfirst.com/reported](https://slopfirst.com/reported/).
 
 <!-- slop:merged-upstream:start -->
