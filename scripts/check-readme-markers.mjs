@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 export const REQUIRED_MARKERS = [
   "audit-record",
+  "audit-summary",
   "merged-upstream",
 ];
 

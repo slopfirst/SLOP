@@ -23,10 +23,12 @@ test("README.md has all required slop marker pairs", () => {
 });
 
 test("fails when a required marker pair is missing", () => {
-  const doc = validDoc(REQUIRED_MARKERS.filter((n) => n !== "merged-upstream"));
-  const errors = checkReadmeMarkers(doc);
-  assert.equal(errors.length, 1);
-  assert.match(errors[0], /missing required marker pair 'merged-upstream'/);
+  for (const missing of REQUIRED_MARKERS) {
+    const doc = validDoc(REQUIRED_MARKERS.filter((n) => n !== missing));
+    const errors = checkReadmeMarkers(doc);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], new RegExp(`missing required marker pair '${missing}'`));
+  }
 });
 
 test("fails when a start marker is unclosed", () => {
