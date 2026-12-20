@@ -6,14 +6,21 @@
   <a href="https://quint.sh"><img alt="Spec in Quint" src="https://img.shields.io/badge/spec-Quint-2a6a9b?style=flat-square"></a>
   <a href="cli/"><img alt="CLI in Rust" src="https://img.shields.io/badge/cli-Rust-2a6a9b?style=flat-square&logo=rust"></a>
   <a href="firmware/"><img alt="Firmware on ESP-IDF" src="https://img.shields.io/badge/firmware-ESP--IDF-2a6a9b?style=flat-square&logo=espressif"></a>
+  <!-- audit-record:badges:start -->
   <a href="#audit-record"><img alt="92 projects audited" src="https://img.shields.io/badge/audited-92_projects-2a6a9b?style=flat-square"></a>
   <a href="#audit-record"><img alt="13 fixes merged upstream" src="https://img.shields.io/badge/merged_upstream-13-17171a?style=flat-square"></a>
+  <!-- audit-record:badges:end -->
 </p>
 
 <p align="center"><b>A safety spec in. Firmware logic, a fault-injected test on real boards and a signed report out.</b><br>
-We pointed it at open-source firmware: 92 projects audited, 51 fix PRs opened upstream, 13 merged so far.</p>
+<!-- audit-record:summary:start -->
+We pointed it at open-source firmware: 92 projects audited, 51 fix PRs opened upstream, 13 merged so far.
+<!-- audit-record:summary:end -->
+</p>
 
+<!-- audit-record:card:start -->
 <p align="center"><a href="#audit-record"><img src="docs/assets/audit-record.svg" width="100%" alt="Audit record: 92 projects audited, 430k GitHub stars combined, 107 results stamped, 51 fix PRs opened upstream, 13 merged"></a></p>
+<!-- audit-record:card:end -->
 
 SLOP turns a safety spec into firmware logic.
 It then tests that firmware on real boards, with injected faults.
@@ -57,7 +64,10 @@ Audit is a product on its own, and it works today.
 Point SLOP at an existing firmware project.
 It models the safety decision in Quint, proves the bug on the real source with a host harness and `esp-emu`, and drafts a fix.
 An independent agent tries to refute each finding before anything goes upstream.
+
+<!-- audit-record:goal-summary:start -->
 See the [audit record](#audit-record): 92 projects, 51 fix PRs upstream, 13 merged.
+<!-- audit-record:goal-summary:end -->
 
 Two paths share the pipeline:
 
@@ -79,13 +89,16 @@ Each result gets a SLOP stamp in [#98](https://github.com/slopfirst/SLOP/issues/
 Refuted results get a stamp too.
 Rule 11 in [AGENTS.md](AGENTS.md#hard-rules) says what may go upstream.
 
+<!-- audit-record:as-of:start -->
 Stars and PR states below are live badges. The numbers in the card above are from 2026-12-18.
+<!-- audit-record:as-of:end -->
 
 ### Merged upstream
 
 Fixes merged in projects with 1,000 or more GitHub stars, most stars first.
 Each merged fix gets a printed receipt on [slopfirst.com/reported](https://slopfirst.com/reported/).
 
+<!-- audit-record:merged-upstream:start -->
 | Project | Stars | What we checked | Fix | Receipt |
 | --- | --- | --- | --- | --- |
 | [Marlin](https://github.com/MarlinFirmware/Marlin), 3D printers | ![stars](https://img.shields.io/github/stars/MarlinFirmware/Marlin?style=flat-square&label=%E2%98%85&color=2a6a9b) | Hotend heating watch when AUTOTEMP sets a new target | [![#29022](https://img.shields.io/github/pulls/detail/state/MarlinFirmware/Marlin/29022?style=flat-square&label=%2329022)](https://github.com/MarlinFirmware/Marlin/pull/29022) | [receipt](https://slopfirst.com/receipts/marlin-29022.png) |
@@ -97,6 +110,7 @@ Each merged fix gets a printed receipt on [slopfirst.com/reported](https://slopf
 | [MitsubishiCN105ESPHome](https://github.com/MitsubishiCN105ESPHome/MitsubishiCN105ESPHome), heat pumps | ![stars](https://img.shields.io/github/stars/MitsubishiCN105ESPHome/MitsubishiCN105ESPHome?style=flat-square&label=%E2%98%85&color=2a6a9b) | Remote temperature bytes that wrapped instead of clamping | [![#815](https://img.shields.io/github/pulls/detail/state/MitsubishiCN105ESPHome/MitsubishiCN105ESPHome/815?style=flat-square&label=%23815)](https://github.com/MitsubishiCN105ESPHome/MitsubishiCN105ESPHome/pull/815) | not printed yet |
 | [Happy Hare](https://github.com/moggieuk/Happy-Hare), 3D printer filament changers | ![stars](https://img.shields.io/github/stars/moggieuk/Happy-Hare?style=flat-square&label=%E2%98%85&color=2a6a9b) | Extruder heater left on after a load or unload in a locked pause | [![#1694](https://img.shields.io/github/pulls/detail/state/moggieuk/Happy-Hare/1694?style=flat-square&label=%231694)](https://github.com/moggieuk/Happy-Hare/pull/1694) | not printed yet |
 | [EMS-ESP32](https://github.com/emsesp/EMS-ESP32), boilers and heat pumps | ![stars](https://img.shields.io/github/stars/emsesp/EMS-ESP32?style=flat-square&label=%E2%98%85&color=2a6a9b) | Wrap-safe compare of the Tx delay deadline | [![#3602](https://img.shields.io/github/pulls/detail/state/emsesp/EMS-ESP32/3602?style=flat-square&label=%233602)](https://github.com/emsesp/EMS-ESP32/pull/3602) | [receipt](https://slopfirst.com/receipts/ems-esp32-3602.png) |
+<!-- audit-record:merged-upstream:end -->
 
 The rest of the upstream work, merged in smaller projects, still open or closed, is [at the end](#more-fixes-upstream).
 
@@ -233,6 +247,7 @@ quickstart instructions (`claude plugin marketplace add slopfirst/SLOP`).
 
 ## More fixes upstream
 
+<!-- audit-record:more-fixes-upstream:start -->
 <details>
 <summary>Merged in smaller projects (4 PRs)</summary>
 
@@ -298,6 +313,7 @@ quickstart instructions (`claude plugin marketplace add slopfirst/SLOP`).
 - [moggieuk/Happy-Hare#1693](https://github.com/moggieuk/Happy-Hare/issues/1693), fixed by [#1694](https://github.com/moggieuk/Happy-Hare/pull/1694)
 
 </details>
+<!-- audit-record:more-fixes-upstream:end -->
 
 ## Contributing
 
