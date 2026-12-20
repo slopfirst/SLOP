@@ -1,20 +1,15 @@
 #!/usr/bin/env node
-// Check that README.md holds well-formed audit-record marker pairs for the audit collector.
+// Check that README.md holds well-formed slop marker pairs.
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const REQUIRED_MARKERS = [
-  "badges",
-  "summary",
-  "card",
-  "goal-summary",
-  "as-of",
+  "audit-record",
   "merged-upstream",
-  "more-fixes-upstream",
 ];
 
-const MARKER_RE = /<!--\s*audit-record:([a-z0-9-]+):(start|end)\s*-->/g;
+const MARKER_RE = /<!-- slop:([a-z0-9-]+):(start|end) -->/g;
 
 export function checkReadmeMarkers(text, required = REQUIRED_MARKERS) {
   const errors = [];
