@@ -218,18 +218,24 @@ fn tokens_of(usage: &Value) -> Tokens {
         for it in iters {
             total.add(&single_tokens_of(it));
         }
+        if total.reasoning == 0 {
+            total.reasoning = reasoning_of(usage).min(total.output);
+        }
         return total;
     }
     single_tokens_of(usage)
 }
 
+fn reasoning_of(u: &Value) -> u64 {
+    let n = |x: &Value| x.as_u64().unwrap_or(0);
+    let details = &u["output_tokens_details"];
+    n(&details["thinking_tokens"]).max(n(&details["reasoning_tokens"]))
+}
+
 fn single_tokens_of(u: &Value) -> Tokens {
     let n = |x: &Value| x.as_u64().unwrap_or(0);
     let output = n(&u["output_tokens"]);
-    let details = &u["output_tokens_details"];
-    let reasoning = n(&details["thinking_tokens"])
-        .max(n(&details["reasoning_tokens"]))
-        .min(output);
+    let reasoning = reasoning_of(u).min(output);
     let write = n(&u["cache_creation_input_tokens"]);
     let write_1h = n(&u["cache_creation"]["ephemeral_1h_input_tokens"]).min(write);
     Tokens {

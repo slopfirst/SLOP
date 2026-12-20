@@ -371,7 +371,26 @@ fn thinking_tokens_and_compaction_iterations_are_recorded_without_double_billing
                 "output_tokens_details": {"thinking_tokens": 300}
             }),
         ),
-        // A compaction response: top-level usage omits the compaction iteration; iterations sums both.
+        // A normal response with a single message iteration must not double-count top-level usage.
+        assistant(
+            "m1",
+            "2026-12-20T10:02:00.000Z",
+            "claude-opus-5-5",
+            json!({
+                "input_tokens": 50,
+                "output_tokens": 100,
+                "output_tokens_details": {"thinking_tokens": 40},
+                "iterations": [
+                    {
+                        "type": "message",
+                        "input_tokens": 50,
+                        "output_tokens": 100
+                    }
+                ]
+            }),
+        ),
+        // A compaction response: top-level usage omits the compaction iteration; iterations sums both,
+        // and top-level thinking_tokens is kept when iteration entries omit output_tokens_details.
         assistant(
             "c1",
             "2026-12-20T10:05:00.000Z",
@@ -379,6 +398,7 @@ fn thinking_tokens_and_compaction_iterations_are_recorded_without_double_billing
             json!({
                 "input_tokens": 200,
                 "output_tokens": 400,
+                "output_tokens_details": {"thinking_tokens": 150},
                 "iterations": [
                     {
                         "type": "compaction",
@@ -393,8 +413,7 @@ fn thinking_tokens_and_compaction_iterations_are_recorded_without_double_billing
                         "output_tokens": 400,
                         "cache_read_input_tokens": 0,
                         "cache_creation_input_tokens": 1000,
-                        "cache_creation": {"ephemeral_1h_input_tokens": 1000},
-                        "output_tokens_details": {"thinking_tokens": 150}
+                        "cache_creation": {"ephemeral_1h_input_tokens": 1000}
                     }
                 ]
             }),
@@ -415,15 +434,15 @@ fn thinking_tokens_and_compaction_iterations_are_recorded_without_double_billing
     );
     let doc = json_of(&out)["usage"].clone();
     let t = &doc["totals"]["tokens"];
-    assert_eq!(t["input"], 1300);
-    assert_eq!(t["output"], 1150);
-    assert_eq!(t["reasoning"], 450);
+    assert_eq!(t["input"], 1350);
+    assert_eq!(t["output"], 1250);
+    assert_eq!(t["reasoning"], 490);
     assert_eq!(t["cache_read"], 50_000);
     assert_eq!(t["cache_write"], 1000);
     assert_eq!(t["cache_write_1h"], 1000);
-    // Opus 5.5: 1300*4 + 1150*20 + 50000*0.2 + 1000*8 = 46200 / 1e6 = $0.0462 (no double bill on reasoning).
+    // Opus 5.5: 1350*4 + 1250*20 + 50000*0.2 + 1000*8 = 48400 / 1e6 = $0.0484 (no double bill on reasoning).
     let cost = doc["totals"]["estimated_cost_usd"].as_f64().unwrap();
-    assert!((cost - 0.0462).abs() < 1e-6, "{cost}");
+    assert!((cost - 0.0484).abs() < 1e-6, "{cost}");
 
     // Rollup preserves reasoning tokens.
     let rolled = slop(
@@ -431,7 +450,7 @@ fn thinking_tokens_and_compaction_iterations_are_recorded_without_double_billing
         &["usage", "--json", "--rollup", report_path.to_str().unwrap()],
     );
     let rolled_doc = json_of(&rolled)["usage"].clone();
-    assert_eq!(rolled_doc["totals"]["tokens"]["reasoning"], 450);
+    assert_eq!(rolled_doc["totals"]["tokens"]["reasoning"], 490);
 }
 
 #[test]
