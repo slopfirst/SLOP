@@ -572,7 +572,11 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 pnpm --filter app dev
 pnpm test
 node app-skills/validate.mjs    # the app skills: question files, tool names against slop mcp, Quint excerpts
+node scripts/check-readme-markers.mjs   # README marker pairs
 ```
+
+The text between `<!-- slop:<name>:start -->` and `<!-- slop:<name>:end -->` markers in `README.md` is updated by a bot.
+Edit the source, not the text between the markers.
 
 ## Add a new system
 
