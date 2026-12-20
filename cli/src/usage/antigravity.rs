@@ -64,12 +64,20 @@ pub fn load(path: &Path) -> Result<Session> {
             Value::String(s) => s.parse().unwrap_or(0),
             other => other.as_u64().unwrap_or(0),
         };
-        // Antigravity counts only uncached input in `input_tokens` and reports no cache writes.
+        // Antigravity counts only uncached input in `input_tokens`; cache writes and thought
+        // tokens are optional and default to 0 when absent.
+        let output = n("output_tokens");
+        let reasoning = n("thought_tokens")
+            .max(n("thinking_tokens"))
+            .max(n("reasoning_tokens"))
+            .min(output);
         let tokens = Tokens {
             input: n("input_tokens"),
-            output: n("output_tokens"),
+            output,
+            reasoning,
             cache_read: n("cache_read_tokens"),
-            ..Tokens::default()
+            cache_write_5m: n("cache_write_tokens"),
+            cache_write_1h: 0,
         };
         if !tokens.is_empty() && !model.is_empty() {
             let ts = v["created_at"].as_str().map(trim_ts).unwrap_or_default();

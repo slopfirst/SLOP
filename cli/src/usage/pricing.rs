@@ -64,11 +64,13 @@ impl Pricing {
     /// Estimated USD for one request. `None` when the model has no price.
     pub fn cost(&self, model: &str, t: &Tokens) -> Option<f64> {
         let id = normalize(model);
-        let entry = self
-            .tables
-            .iter()
-            .flat_map(|table| &table.models)
-            .find(|e| e.ids.contains(&id))?;
+        let find = |needle: &str| {
+            self.tables
+                .iter()
+                .flat_map(|table| &table.models)
+                .find(|e| e.ids.iter().any(|x| x == needle))
+        };
+        let entry = find(&id).or_else(|| strip_effort(&id).and_then(find))?;
         let prompt = t.input + t.cache_read + t.cache_write_5m + t.cache_write_1h;
         let tier = match &entry.long_prompt {
             Some(long) if prompt > long.above_tokens => long.tier,
@@ -83,7 +85,8 @@ impl Pricing {
     }
 }
 
-/// `claude-opus-4-5-20251101`, `claude-opus-4-5@20251101` and `claude-opus-4-5[1m]` all price as `claude-opus-4-5`.
+/// `claude-opus-4-5-20251101`, `claude-opus-4-5@20251101` and `claude-opus-4-5[1m]` all price as
+/// `claude-opus-4-5`.
 fn normalize(model: &str) -> String {
     let id = model.to_ascii_lowercase();
     let id = id.split(['@', '[']).next().unwrap_or_default();
@@ -95,6 +98,18 @@ fn normalize(model: &str) -> String {
     }
 }
 
+/// Effort-suffixed Gemini ids such as `gemini-4-neon-medium` fall back to `gemini-4-neon`
+/// only when the full id has no direct entry.
+fn strip_effort(id: &str) -> Option<&str> {
+    if !id.starts_with("gemini-") {
+        return None;
+    }
+    match id.rsplit_once('-') {
+        Some((head, "minimal" | "low" | "medium" | "high" | "xhigh")) => Some(head),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +118,7 @@ mod tests {
         Tokens {
             input,
             output,
+            reasoning: 0,
             cache_read: read,
             cache_write_5m: w5,
             cache_write_1h: w1,
@@ -112,7 +128,9 @@ mod tests {
     #[test]
     fn prices_each_token_kind_apart() {
         let p = Pricing::load(None).unwrap();
-        let t = tokens(1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000);
+        let mut t = tokens(1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000);
+        // Reasoning tokens are a subset of output and must not be billed twice.
+        t.reasoning = 400_000;
         let cost = p.cost("claude-opus-5-5", &t).unwrap();
         assert!((cost - (4.0 + 20.0 + 0.2 + 5.0 + 8.0)).abs() < 1e-9);
     }
@@ -138,6 +156,8 @@ mod tests {
             None
         );
         assert_eq!(p.cost("gemini-4-neon-9", &tokens(1, 1, 0, 0, 0)), None);
+        assert_eq!(p.cost("gemini-unknown-high", &tokens(1, 1, 0, 0, 0)), None);
+        assert_eq!(p.cost("claude-opus-5-5-high", &tokens(1, 1, 0, 0, 0)), None);
         assert_eq!(p.cost("claude-opus-5-9", &tokens(1, 1, 0, 0, 0)), None);
     }
 
@@ -160,8 +180,18 @@ mod tests {
         let t = tokens(1_000_000, 1_000_000, 1_000_000, 0, 0);
         let neon = p.cost("gemini-4-neon", &t).unwrap();
         assert!((neon - (3.0 + 15.0 + 0.15)).abs() < 1e-9);
-        assert_eq!(p.cost("gemini-4-neon-high", &t), Some(neon));
-        assert_eq!(p.cost("gemini-pro-orchestrator-neon", &t), Some(neon));
+        for id in [
+            "gemini-4-neon-low",
+            "gemini-4-neon-medium",
+            "gemini-4-neon-high",
+            "gemini-4-neon-xhigh",
+            "gemini-pro-orchestrator-neon",
+        ] {
+            assert_eq!(p.cost(id, &t), Some(neon), "{id}");
+        }
+        let carbon = p.cost("gemini-4-carbon", &t).unwrap();
+        assert_eq!(p.cost("gemini-4-carbon-high", &t), Some(carbon));
+        assert_eq!(p.cost("gemini-4-argon", &t), Some(carbon));
         let hydrogen = p.cost("gemini-4-hydrogen", &t).unwrap();
         assert_eq!(p.cost("gemini-flash-worker-agy", &t), Some(hydrogen));
         let short = p.cost("gemini-3.1-pro-preview", &tokens(200_000, 0, 0, 0, 0));
@@ -185,5 +215,24 @@ mod tests {
             p.cost("claude-opus-5-5", &tokens(1_000_000, 0, 0, 0, 0)),
             Some(1.0)
         );
+    }
+
+    #[test]
+    fn effort_suffix_fallback_does_not_mangle_exact_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("p.json");
+        std::fs::write(
+            &file,
+            r#"{"version":"x","models":[
+                {"ids":["custom-model-high"],"input":7,"cache_write_5m":7,"cache_write_1h":7,"cache_read":1,"output":14},
+                {"ids":["gemini-4-neon-high"],"input":9,"cache_write_5m":9,"cache_write_1h":9,"cache_read":1,"output":18}
+            ]}"#,
+        )
+        .unwrap();
+        let p = Pricing::load(Some(&file)).unwrap();
+        let t = tokens(1_000_000, 0, 0, 0, 0);
+        assert_eq!(p.cost("custom-model-high", &t), Some(7.0));
+        assert_eq!(p.cost("gemini-4-neon-high", &t), Some(9.0));
+        assert_eq!(p.cost("gemini-4-neon-medium", &t), Some(3.0));
     }
 }

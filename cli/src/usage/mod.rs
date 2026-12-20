@@ -94,6 +94,7 @@ pub struct UsageArgs {
 pub struct Tokens {
     pub input: u64,
     pub output: u64,
+    pub reasoning: u64,
     pub cache_read: u64,
     pub cache_write_5m: u64,
     pub cache_write_1h: u64,
@@ -107,6 +108,7 @@ impl Tokens {
     fn add(&mut self, o: &Tokens) {
         self.input += o.input;
         self.output += o.output;
+        self.reasoning += o.reasoning;
         self.cache_read += o.cache_read;
         self.cache_write_5m += o.cache_write_5m;
         self.cache_write_1h += o.cache_write_1h;
@@ -120,6 +122,7 @@ impl Tokens {
         json!({
             "input": self.input,
             "output": self.output,
+            "reasoning": self.reasoning,
             "cache_read": self.cache_read,
             "cache_write": self.cache_write(),
             "cache_write_1h": self.cache_write_1h,
@@ -128,10 +131,12 @@ impl Tokens {
 
     fn from_json(v: &Value) -> Self {
         let n = |k: &str| v[k].as_u64().unwrap_or(0);
+        let output = n("output");
         let write_1h = n("cache_write_1h").min(n("cache_write"));
         Self {
             input: n("input"),
-            output: n("output"),
+            output,
+            reasoning: n("reasoning").min(output),
             cache_read: n("cache_read"),
             cache_write_5m: n("cache_write") - write_1h,
             cache_write_1h: write_1h,
