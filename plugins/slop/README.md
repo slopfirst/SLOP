@@ -7,33 +7,13 @@ SLOP (Spec, Logic, Observe, Prove) checks Quint safety specs, produces counterex
 Requires the `slop` CLI and Quint 0.35.0 on your PATH. The plugin bundles no binaries and no MCP server.
 
 The `slop` CLI comes from https://github.com/slopfirst/SLOP.
-
-To install Quint 0.35.0 (Node 24+):
-
-```sh
-npm install -g @informalsystems/quint@0.35.0
-```
+Quint 0.35.0 (Node 24+) comes from https://github.com/informalsystems/quint.
+Install both yourself before you use the skills. The skills never install anything.
 
 ## Install
 
-Claude Code (2.1.275 or later):
-
-```
-/plugin install slopfirst --marketplace slopfirst/SLOP
-```
-
-Or from the CLI:
-
-```sh
-claude plugin marketplace add slopfirst/SLOP
-claude plugin install slopfirst@slop
-```
-
-Antigravity:
-
-```sh
-agy plugin install https://github.com/slopfirst/SLOP/tree/main/plugins/slop
-```
+Add this plugin from your tool's plugin directory.
+The repository https://github.com/slopfirst/SLOP lists the manual steps for each tool.
 
 ## What is included
 
