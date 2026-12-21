@@ -6,11 +6,7 @@ SLOP (Spec, Logic, Observe, Prove) checks Quint safety specs, produces counterex
 
 You must install the `slop` CLI and Quint first. The skills call the `slop` CLI on your local `PATH`. The plugin bundles no binaries and no MCP server.
 
-1. Install the `slop` CLI (Rust 1.94+):
-
-   ```sh
-   cargo install --git https://github.com/slopfirst/SLOP slop
-   ```
+1. Install the `slop` CLI. Follow the steps in [the install guide](https://github.com/slopfirst/SLOP/blob/main/docs/claude-code-plugin.md#1-install-prerequisites).
 
 2. Install Quint 0.35.0 (Node 24+):
 
