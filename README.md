@@ -10,7 +10,8 @@
   <a href="https://slopfirst.com/reported/"><img alt="16 fixes merged upstream" src="https://img.shields.io/badge/merged_upstream-16-17171a?style=flat-square"></a>
 </p>
 
-<p align="center"><b>A safety spec in. Firmware logic, a fault-injected test on real boards and a signed report out.</b></p>
+<p align="center"><b>Firmware verification and audits for makers of embedded products.</b><br>
+A safety spec in. Firmware logic, a fault-injected test on real boards and a signed report out.</p>
 
 <!-- slop:audit-record:start -->
 <p align="center"><a href="https://slopfirst.com/reported/"><img src="docs/assets/audit-record.svg" width="100%" alt="Audit record: 93 projects audited, 431k GitHub stars combined, 115 results stamped (44 confirmed), 55 fix PRs opened upstream, 16 merged, 7 issues accepted. Numbers as of 2026-12-20."></a></p>
@@ -19,6 +20,28 @@ We pointed it at open-source firmware: 93 projects audited, 55 fix PRs opened up
 
 Audit record: 93 projects audited, 431k GitHub stars combined, 115 results stamped (44 confirmed), 55 fix PRs opened upstream, 16 merged, 7 issues accepted. Numbers as of 2026-12-20.
 <!-- slop:audit-record:end -->
+
+## Audit your firmware
+
+SLOP looks for safety bugs in the firmware you already have, and proves each one on your real source.
+You get the bugs, the fixes, and a record of what was tested and what was not.
+
+These are the standards we work toward.
+No ready rule pack exists yet for any of them:
+
+| Standard | What it covers | Rule pack |
+| --- | --- | --- |
+| IEC 60730 Annex H | Software in appliance controls | Planned |
+| EN 18031 | Cybersecurity of radio equipment sold in the EU | Planned |
+| CRA Annex I | Cybersecurity of products with digital elements sold in the EU | Planned |
+
+Today we write the rules for each product by hand.
+The result is evidence for your test lab, not a certification.
+Only an accredited body certifies.
+
+To ask for an audit, write to [contact@slopfirst.com](mailto:contact@slopfirst.com).
+
+## How SLOP works
 
 SLOP turns a safety spec into firmware logic.
 It then tests that firmware on real boards, with injected faults.
