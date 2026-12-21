@@ -104,8 +104,10 @@ test("the name of an agent vendor is an error: the skills work for any agent", (
   expectError(run({ breakIt: (skills) => appendFileSync(join(skills, "hardware-intake/SKILL.md"), "\nAsk Codex for the board.\n") }), "names an agent vendor or product");
 });
 
-test("plugin directory checks catch LICENSE drift, symlinks, oversize files, and non-text files", () => {
+test("plugin directory checks catch LICENSE drift, short README, symlinks, oversize files, and non-text files", () => {
   expectError(run({ breakPlugin: (p) => writeFileSync(join(p, "LICENSE"), "other\n") }), "differs from LICENSE");
+  expectError(run({ breakPlugin: (p) => rmSync(join(p, "README.md")) }), "README\\.md: missing");
+  expectError(run({ breakPlugin: (p) => writeFileSync(join(p, "README.md"), "# Short\n\nToo short.\n\n```sh\n" + "word ".repeat(60) + "\n```\n") }), "words outside code blocks");
   expectError(run({ breakPlugin: (p) => symlinkSync(join(p, "README.md"), join(p, "link.md")) }), "symlinks are not allowed");
   expectError(run({ breakPlugin: (p) => writeFileSync(join(p, "big.txt"), "a".repeat(256 * 1024)) }), "exceeds limit");
   expectError(run({ breakPlugin: (p) => writeFileSync(join(p, "tool.bin"), "bin") }), "is not text or image");

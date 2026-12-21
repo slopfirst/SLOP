@@ -1,7 +1,7 @@
 {
   "name": "slop",
   "version": "0.1.0",
-  "description": "Spec, Logic, Observe, Prove: formally check Quint safety specs, generate C/Rust firmware logic, replay traces, and audit embedded firmware.",
+  "description": "Spec, Logic, Observe, Prove: check Quint safety specs, generate C/Rust firmware logic, replay traces, and audit embedded firmware.",
   "author": {
     "name": "SLOP contributors"
   },
@@ -18,5 +18,8 @@
   ],
   "icon": "./assets/icon.png",
   "skills": "./skills",
-  "mcpServers": "./mcp_config.json"
+  "mcpServers": "./mcp_config.json",
+  "network": {
+    "hosts": []
+  }
 }

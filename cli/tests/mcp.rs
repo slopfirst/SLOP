@@ -250,6 +250,7 @@ fn lists_every_tool_with_an_object_schema() {
                 | "report_verify"
         )
     };
+    let expected_idempotent = |name: &str| !matches!(name, "ask_user" | "report_sign");
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
         assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
@@ -268,7 +269,11 @@ fn lists_every_tool_with_an_object_schema() {
         );
         assert_eq!(annotations["destructiveHint"], false, "{tool}");
         assert_eq!(annotations["openWorldHint"], false, "{tool}");
-        assert!(annotations["idempotentHint"].is_boolean(), "{tool}");
+        assert_eq!(
+            annotations["idempotentHint"],
+            expected_idempotent(name),
+            "{tool}"
+        );
     }
     // The inputs are a version 0 interface too.
     let ask = tools.iter().find(|t| t["name"] == "ask_user").unwrap();

@@ -48,6 +48,7 @@ jobs:
               - '.github/workflows/**'
             app:
               - 'app/**'
+              - 'plugins/slop/skills/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'

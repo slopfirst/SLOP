@@ -1,7 +1,7 @@
 {
   "name": "slop",
   "displayName": "SLOP",
-  "description": "Spec, Logic, Observe, Prove: formally check Quint safety specs, generate C/Rust firmware logic, replay traces, and audit embedded firmware.",
+  "description": "Spec, Logic, Observe, Prove: check Quint safety specs, generate C/Rust firmware logic, replay traces, and audit embedded firmware.",
   "version": "0.1.0",
   "logo": "assets/icon.png",
   "author": {

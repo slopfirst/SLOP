@@ -44,6 +44,10 @@ agy plugin install https://github.com/slopfirst/SLOP/tree/main/plugins/slop
 - MCP server (`slop mcp`) exposing `check`, `trace`, `generate`, `generate_check`, `build`, `replay_host`, `report_sign`, `report_verify`, and `ask_user`. `devices` and `larp` are stubs because `slop mcp` opens no serial port.
 - Five skills: `slop-pipeline`, `slop-audit`, `quint-spec`, `safety-questions`, and `hardware-intake`.
 
+## Network
+
+`slop mcp` makes no network calls. On its first run, Quint downloads its Rust evaluator to `~/.quint`.
+
 ## Honest limits
 
 Evidence, not certification. The check runs against the Quint model, not against the firmware binary. Replay covers only the traces you choose. The C and Rust generators are not verified. `slop mcp` opens no serial port and never flashes a board.

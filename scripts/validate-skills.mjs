@@ -273,13 +273,31 @@ else {
 
 const MAX_PLUGIN_FILES = 512;
 const MAX_PLUGIN_FILE_BYTES = 256 * 1024;
+const MIN_README_WORDS = 40;
 const ALLOWED_PLUGIN_EXTS = new Set([".json", ".md", ".png", ".jpg", ".jpeg", ".qnt", ".txt"]);
+
+function countProseWords(markdown) {
+  const withoutCode = markdown.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, " ");
+  return withoutCode.trim().split(/\s+/).filter(Boolean).length;
+}
 
 const explicitPlugin = args.includes("--plugin");
 if (!existsSync(pluginDir)) {
   if (explicitPlugin) fail(`${pluginDir}: plugin directory missing`);
   else skips.push("plugins/slop is missing, so plugin directory checks are skipped");
 } else {
+  const pluginReadme = join(pluginDir, "README.md");
+  if (!existsSync(pluginReadme)) {
+    fail("plugins/slop/README.md: missing");
+  } else if (lstatSync(pluginReadme).isSymbolicLink()) {
+    fail("plugins/slop/README.md: must not be a symlink");
+  } else {
+    const words = countProseWords(readFileSync(pluginReadme, "utf8"));
+    if (words < MIN_README_WORDS) {
+      fail(`plugins/slop/README.md: ${words} words outside code blocks, need at least ${MIN_README_WORDS}`);
+    }
+  }
+
   const rootLicense = join(root, "LICENSE");
   const pluginLicense = join(pluginDir, "LICENSE");
   if (!existsSync(pluginLicense)) {
