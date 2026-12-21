@@ -72,7 +72,7 @@ agy plugin install ./plugins/slop
 
 ### Alternative: standalone MCP (any MCP client)
 
-If you only want the MCP server without the plugin wrapper:
+The plugin has no MCP server. To give any MCP client the SLOP tools, run:
 
 ```sh
 claude mcp add slop -- slop mcp
@@ -87,17 +87,17 @@ In any repository that has a `slop.toml` manifest (or while auditing an external
 firmware repo using the `slop-audit` skill):
 
 1. Open your coding agent in that repository (`cd /path/to/your-repo`).
-2. `slop mcp` requires a `slop.toml` in the working directory or an ancestor
-   directory at startup (or pass `--config <path>` when invoking `slop mcp`
-   directly). For an audit repo without one yet, create a minimal `slop.toml`
-   first using the `slop-audit` skill before starting MCP tools.
-3. Ask the agent to check a spec (`check`), produce a counterexample trace
-   (`trace`), generate C/Rust logic (`generate` / `generate_check`), or replay a
-   trace on the host (`replay_host`).
+2. The `slop` CLI needs a `slop.toml` in the working directory or an ancestor
+   directory (or `--config <path>`). For an audit repo without one yet, create
+   a minimal `slop.toml` first using the `slop-audit` skill.
+3. Ask the agent to check a spec, produce a counterexample trace, generate
+   C/Rust logic, or replay a trace on the host. The skills run `slop check`,
+   `slop trace`, `slop gen` and `slop replay host`. With the standalone MCP
+   server, the agent calls the matching tools instead.
 
 ## 4. Honest limits
 
 Evidence, not certification. The check runs against the Quint model, not
 against the firmware binary. Replay covers only the traces you choose. The C
-and Rust generators are not verified. `slop mcp` opens no serial port and never
-flashes a board.
+and Rust generators are not verified. The skills never flash a board. `slop mcp`
+opens no serial port.

@@ -274,7 +274,7 @@ else {
 const MAX_PLUGIN_FILES = 512;
 const MAX_PLUGIN_FILE_BYTES = 256 * 1024;
 const MIN_README_WORDS = 40;
-const ALLOWED_PLUGIN_EXTS = new Set([".json", ".md", ".png", ".jpg", ".jpeg", ".qnt", ".txt"]);
+const ALLOWED_PLUGIN_EXTS = new Set([".json", ".md", ".png", ".jpg", ".jpeg", ".txt"]);
 
 function countProseWords(markdown) {
   const withoutCode = markdown.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, " ");
@@ -298,6 +298,11 @@ if (!existsSync(pluginDir)) {
     }
   }
 
+  const iconA = join(pluginDir, "assets/icon.png");
+  const iconB = join(pluginDir, ".claude-plugin/icon.png");
+  if (existsSync(iconA) && existsSync(iconB) && !readFileSync(iconA).equals(readFileSync(iconB))) {
+    fail("plugins/slop: assets/icon.png differs from .claude-plugin/icon.png");
+  }
   const rootLicense = join(root, "LICENSE");
   const pluginLicense = join(pluginDir, "LICENSE");
   if (!existsSync(pluginLicense)) {
