@@ -4,15 +4,15 @@ SLOP (Spec, Logic, Observe, Prove) checks Quint safety specs, produces counterex
 
 ## Prerequisites
 
-You must install the `slop` CLI and Quint first. The skills call the `slop` CLI on your local `PATH`. The plugin bundles no binaries and no MCP server.
+Requires the `slop` CLI and Quint 0.35.0 on your PATH. The plugin bundles no binaries and no MCP server.
 
-1. Install the `slop` CLI. Follow the steps in [the install guide](https://github.com/slopfirst/SLOP/blob/main/docs/claude-code-plugin.md#1-install-prerequisites).
+The `slop` CLI comes from https://github.com/slopfirst/SLOP.
 
-2. Install Quint 0.35.0 (Node 24+):
+To install Quint 0.35.0 (Node 24+):
 
-   ```sh
-   npm install -g @informalsystems/quint@0.35.0
-   ```
+```sh
+npm install -g @informalsystems/quint@0.35.0
+```
 
 ## Install
 
@@ -41,7 +41,7 @@ agy plugin install https://github.com/slopfirst/SLOP/tree/main/plugins/slop
 
 ## Network
 
-The skills make no network calls. On its first run, Quint downloads its Rust evaluator to `~/.quint`.
+The skills make no network calls and never post or send anything. On its first run, Quint downloads its Rust evaluator to `~/.quint`.
 
 ## Honest limits
 
