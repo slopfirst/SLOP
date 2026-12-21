@@ -1,5 +1,5 @@
 {
-  "name": "slop",
+  "name": "slopfirst",
   "displayName": "SLOP",
   "description": "Spec, Logic, Observe, Prove: check Quint safety specs, generate C/Rust firmware logic, replay traces, and audit embedded firmware.",
   "version": "0.1.0",
@@ -16,7 +16,6 @@
     "formal-verification",
     "firmware",
     "esp32",
-    "safety",
-    "mcp"
+    "safety"
   ]
 }

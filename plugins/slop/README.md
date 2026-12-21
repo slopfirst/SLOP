@@ -4,7 +4,7 @@ SLOP (Spec, Logic, Observe, Prove) checks Quint safety specs, produces counterex
 
 ## Prerequisites
 
-You must install the `slop` CLI and Quint first. The plugin invokes `slop mcp` on your local `PATH` and does not bundle binaries.
+You must install the `slop` CLI and Quint first. The skills call the `slop` CLI on your local `PATH`. The plugin bundles no binaries and no MCP server.
 
 1. Install the `slop` CLI (Rust 1.94+):
 
@@ -23,14 +23,14 @@ You must install the `slop` CLI and Quint first. The plugin invokes `slop mcp` o
 Claude Code (2.1.275 or later):
 
 ```
-/plugin install slop --marketplace slopfirst/SLOP
+/plugin install slopfirst --marketplace slopfirst/SLOP
 ```
 
 Or from the CLI:
 
 ```sh
 claude plugin marketplace add slopfirst/SLOP
-claude plugin install slop@slop
+claude plugin install slopfirst@slop
 ```
 
 Antigravity:
@@ -41,13 +41,12 @@ agy plugin install https://github.com/slopfirst/SLOP/tree/main/plugins/slop
 
 ## What is included
 
-- MCP server (`slop mcp`) exposing `check`, `trace`, `generate`, `generate_check`, `build`, `replay_host`, `report_sign`, `report_verify`, and `ask_user`. `devices` and `larp` are stubs because `slop mcp` opens no serial port.
 - Five skills: `slop-pipeline`, `slop-audit`, `quint-spec`, `safety-questions`, and `hardware-intake`.
 
 ## Network
 
-`slop mcp` makes no network calls. On its first run, Quint downloads its Rust evaluator to `~/.quint`.
+The skills make no network calls. On its first run, Quint downloads its Rust evaluator to `~/.quint`.
 
 ## Honest limits
 
-Evidence, not certification. The check runs against the Quint model, not against the firmware binary. Replay covers only the traces you choose. The C and Rust generators are not verified. `slop mcp` opens no serial port and never flashes a board.
+Evidence, not certification. The check runs against the Quint model, not against the firmware binary. Replay covers only the traces you choose. The C and Rust generators are not verified. The skills never flash a board.

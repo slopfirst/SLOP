@@ -257,15 +257,15 @@ for (const p of files) {
 // ---------- Quint template ----------
 
 const quint = process.env.QUINT ?? join(root, "node_modules/.bin/quint");
-const template = join(here, "quint-spec/node_template.qnt");
-if (!existsSync(template)) fail("quint-spec/node_template.qnt: missing");
-else if (args.includes("--no-typecheck")) skips.push("--no-typecheck is set, so quint-spec/node_template.qnt is not typechecked");
+const template = join(here, "quint-spec/node_template.qnt.txt");
+if (!existsSync(template)) fail("quint-spec/node_template.qnt.txt: missing");
+else if (args.includes("--no-typecheck")) skips.push("--no-typecheck is set, so quint-spec/node_template.qnt.txt is not typechecked");
 else if (!existsSync(quint)) fail(`quint not found at ${quint}: run pnpm install`);
 else {
   try {
     execFileSync(quint, ["typecheck", template], { stdio: "pipe" });
   } catch (e) {
-    fail(`quint-spec/node_template.qnt: quint typecheck failed\n${e.stdout ?? ""}${e.stderr ?? e.message}`);
+    fail(`quint-spec/node_template.qnt.txt: quint typecheck failed\n${e.stdout ?? ""}${e.stderr ?? e.message}`);
   }
 }
 

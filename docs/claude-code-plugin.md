@@ -1,13 +1,13 @@
 # Using SLOP with Claude Code, Antigravity, and MCP
 
-You can install SLOP as a plugin in Claude Code or Antigravity (exposing the
-`slop mcp` server and all five skills in `plugins/slop/`), or connect `slop mcp`
+You can install SLOP as a plugin in Claude Code or Antigravity (skills only, no MCP server;
+all five skills in `plugins/slop/`), or connect `slop mcp`
 to any MCP-compatible coding agent.
 
 ## 1. Install prerequisites
 
-You must install the `slop` CLI and Quint first. The plugin invokes `slop mcp`
-from your `PATH` and does not bundle binaries.
+You must install the `slop` CLI and Quint first. The skills call the `slop` CLI
+from your `PATH`. The plugin bundles no binaries.
 
 1. **Install the `slop` CLI** (Rust 1.94+):
 
@@ -37,14 +37,14 @@ from your `PATH` and does not bundle binaries.
 One-step install (Claude Code 2.1.275 or later):
 
 ```
-/plugin install slop --marketplace slopfirst/SLOP
+/plugin install slopfirst --marketplace slopfirst/SLOP
 ```
 
 Or from the CLI:
 
 ```sh
 claude plugin marketplace add slopfirst/SLOP
-claude plugin install slop@slop
+claude plugin install slopfirst@slop
 ```
 
 ### Antigravity
@@ -63,13 +63,9 @@ agy plugin install ./plugins/slop
 
 ### What the plugin wires
 
-- **MCP server** (`plugins/slop/mcp_config.json`): runs `slop mcp` over stdio in
-  your active repository's working directory, exposing `check`, `trace`,
-  `generate`, `generate_check`, `build`, `replay_host`, `report_sign`,
-  `report_verify` and `ask_user`. `devices` and `larp` exist as stubs that
-  answer "not available yet", because `slop mcp` opens no serial port. There is
-  no MCP tool for `prove`, `hw check`, `emu`, `ota` or `usage`: run them with
-  the `slop` CLI.
+- **No MCP server.** The directory accepts a local MCP server only from a
+  Verified organization. The skills run the `slop` CLI instead. For the MCP
+  tools, use the standalone setup below.
 - **Skills** (`plugins/slop/skills/`): `slop-pipeline`, `slop-audit`,
   `quint-spec`, `safety-questions`, and `hardware-intake`. Validated by
   `node scripts/validate-skills.mjs` and `node --test scripts/validate-skills.test.mjs`.

@@ -61,7 +61,7 @@ error that names the line.
 The plant module follows the same rules, except that it needs no `mode` and
 no `now_ms`.
 
-[node_template.qnt](node_template.qnt) follows these rules. Start from it.
+[node_template.qnt.txt](node_template.qnt.txt) follows these rules. Start from it.
 
 ## Map answers to the spec
 
