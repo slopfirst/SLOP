@@ -17,5 +17,10 @@
     "firmware",
     "esp32",
     "safety"
+  ],
+  "suggestedPrompts": [
+    "Ask me safety questions about my firmware and draft a Quint spec",
+    "Audit this firmware repo for a safety decision bug with SLOP",
+    "Check my Quint spec and show me the counterexample trace"
   ]
 }
