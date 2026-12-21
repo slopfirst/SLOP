@@ -63,16 +63,20 @@ agy plugin install ./plugins/slop
 
 ### What the plugin wires
 
-- **No MCP server.** The directory accepts a local MCP server only from a
-  Verified organization. The skills run the `slop` CLI instead. For the MCP
-  tools, use the standalone setup below.
+- **No MCP server in the plugin bundle.** The directory accepts a local MCP
+  server only from a Verified organization. The bundle in `plugins/slop` has
+  skills only. They run the `slop` CLI.
+- **MCP server in the marketplace entry.** The entry in
+  `.claude-plugin/marketplace.json` declares `slop mcp`. Install from the
+  marketplace (`claude plugin install slopfirst@slop`) to get the skills and
+  the MCP tools together. The directory listing does not carry it.
 - **Skills** (`plugins/slop/skills/`): `slop-pipeline`, `slop-audit`,
   `quint-spec`, `safety-questions`, and `hardware-intake`. Validated by
   `node scripts/validate-skills.mjs` and `node --test scripts/validate-skills.test.mjs`.
 
 ### Alternative: standalone MCP (any MCP client)
 
-The plugin has no MCP server. To give any MCP client the SLOP tools, run:
+To give any other MCP client the SLOP tools, run:
 
 ```sh
 claude mcp add slop -- slop mcp

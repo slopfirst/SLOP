@@ -11,7 +11,15 @@
       "name": "slopfirst",
       "source": "./plugins/slop",
       "description": "SLOP guided safety-spec and firmware-audit skills.",
-      "version": "0.1.2"
+      "version": "0.1.2",
+      "mcpServers": {
+        "slop": {
+          "command": "slop",
+          "args": [
+            "mcp"
+          ]
+        }
+      }
     }
   ]
 }
