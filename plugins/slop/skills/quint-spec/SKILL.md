@@ -77,8 +77,8 @@ no `now_ms`.
 
 ## Demo: tank and pump
 
-These excerpts come from `quint/tank_pump/`. The app-skills check
-(`validate.mjs`) fails if one no longer matches its file.
+These excerpts come from `quint/tank_pump/`. The skills check
+(`scripts/validate-skills.mjs`) fails if one no longer matches its file.
 
 A node that only reports. It makes no safety decision:
 

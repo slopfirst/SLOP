@@ -208,7 +208,7 @@ The test is about how the sensors, the network and the controller interact:
 | `app/` | Web app: chat, diagram, code view, live log, devices. |
 | `quint/` | Quint specs, one folder per system, and trace fixtures. |
 | `cli/` | Rust `slop` CLI and MCP server. It runs every pipeline step. |
-| `app-skills/` | Skills and data for the agents that run the pipeline inside the app. |
+| `plugins/slop/` | Claude Code and Antigravity plugin, holding the pipeline skills and data (`plugins/slop/skills/`). |
 | `firmware/` | ESP-IDF projects, one per board. The demo has controller, tank, cistern and bench. |
 | `hardware/` | KiCad projects, one per custom board, with the scripts that generate them. None yet. |
 | `mechanical/` | Cases, one per custom board. Planned. |
@@ -226,12 +226,13 @@ The test is about how the sensors, the network and the controller interact:
 - KiCad rule checks find rule errors. They do not find a wrong circuit idea.
 - A signed report is evidence. It is not a certification.
 
-## Claude Code plugin and MCP
+## Plugins and MCP
 
-Use SLOP from Claude Code or any MCP-compatible agent in another repository
-without running the web app. See
+Use SLOP from Claude Code, Antigravity, or any MCP-compatible agent in another
+repository without running the web app. See
 [docs/claude-code-plugin.md](docs/claude-code-plugin.md) for install and
-quickstart instructions (`claude plugin marketplace add slopfirst/SLOP`).
+quickstart instructions (`claude plugin marketplace add slopfirst/SLOP` or
+`agy plugin install https://github.com/slopfirst/SLOP/tree/main/plugins/slop`).
 
 ## Contributing
 

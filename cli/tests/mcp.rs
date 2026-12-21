@@ -21,7 +21,7 @@ use common::{FIXTURE, copy_dir, require_quint};
 /// The newest protocol version that still has `initialize`.
 const PROTOCOL: &str = "2025-11-25";
 
-/// The tool names are a version 0 interface: app-skills/slop-pipeline/tools.json
+/// The tool names are a version 0 interface: plugins/slop/skills/slop-pipeline/tools.json
 /// lists the same names, and a change needs a person's approval.
 const TOOLS: [&str; 11] = [
     "ask_user",
@@ -238,12 +238,37 @@ fn lists_every_tool_with_an_object_schema() {
     let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
     assert_eq!(names, TOOLS);
+    let expected_read_only = |name: &str| {
+        matches!(
+            name,
+            "ask_user"
+                | "check"
+                | "devices"
+                | "generate_check"
+                | "larp"
+                | "replay_host"
+                | "report_verify"
+        )
+    };
     for tool in tools {
+        let name = tool["name"].as_str().unwrap();
         assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        let title = tool["title"].as_str().unwrap_or_default();
+        assert!(!title.is_empty(), "{tool}");
         let description = tool["description"].as_str().unwrap();
         assert!(!description.is_empty(), "{tool}");
         // A description names no issue number: they go stale.
         assert!(!description.contains("issue"), "{tool}");
+        let annotations = tool["annotations"].as_object().expect("tool annotations");
+        assert_eq!(annotations["title"], title, "{tool}");
+        assert_eq!(
+            annotations["readOnlyHint"],
+            expected_read_only(name),
+            "{tool}"
+        );
+        assert_eq!(annotations["destructiveHint"], false, "{tool}");
+        assert_eq!(annotations["openWorldHint"], false, "{tool}");
+        assert!(annotations["idempotentHint"].is_boolean(), "{tool}");
     }
     // The inputs are a version 0 interface too.
     let ask = tools.iter().find(|t| t["name"] == "ask_user").unwrap();

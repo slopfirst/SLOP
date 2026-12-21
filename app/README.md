@@ -47,7 +47,7 @@ Open this link once: http://127.0.0.1:5173/?launch=<code>
 
 The backend runs an agent CLI as a child process, one turn per chat message. It calls no vendor SDK.
 
-- The agent gets no built-in tool and no shell. It gets only the `slop mcp` tools that `app-skills/slop-pipeline/tools.json` lists, and the skills in `app-skills/` as its system prompt.
+- The agent gets no built-in tool and no shell. It gets only the `slop mcp` tools that `plugins/slop/skills/slop-pipeline/tools.json` lists, and the skills in `plugins/slop/skills/` as its system prompt.
 - Each project has its own session: its own conversation, its own empty working folder and its own MCP config for its `slop.toml`. A session starts with the first message of its project.
 - The agent process gets only an allowlist of environment variables. Other secrets of the backend stay out.
 - One adapter exists, `claude`. To add an agent CLI, write a factory that returns `command()` and `parseLine()` and register it in `server/agents/registry.mjs`.

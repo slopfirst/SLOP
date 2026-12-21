@@ -1,13 +1,7 @@
 #!/usr/bin/env node
-// Checks the skills and data in app-skills/. Run from the repo root: node app-skills/validate.mjs
-// Options, for validate.test.mjs:
-//   --skills <dir>   the app-skills folder to check [default: this folder]
-//   --root <dir>     the repo root, for cli/, quint/ and node_modules/ [default: the parent of this folder]
-//   --no-typecheck   leave out the Quint typecheck of the node template, which takes seconds
-// A part of the repo that is not there yet prints `skip:` and the reason.
-// It does not judge whether a question or an answer is good safety practice.
+// Checks plugins/slop/skills/ and the plugin bundle. Run: node scripts/validate-skills.mjs
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,8 +10,10 @@ const opt = (name, fallback) => {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] ? resolve(args[i + 1]) : fallback;
 };
-const here = opt("--skills", dirname(fileURLToPath(import.meta.url)));
-const root = opt("--root", dirname(here));
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const root = opt("--root", dirname(scriptDir));
+const here = opt("--skills", join(root, "plugins/slop/skills"));
+const pluginDir = opt("--plugin", join(root, "plugins/slop"));
 
 const errors = [];
 const skips = [];
@@ -228,7 +224,6 @@ function excerptMismatch(excerpt, source) {
 
 for (const p of files) {
   const rel = relative(here, p).split(sep).join("/");
-  if (rel === "validate.mjs" || rel === "validate.test.mjs") continue;
   const text = readFileSync(p, "utf8");
   const vendor = text.match(VENDORS);
   if (vendor) fail(`${rel}: names an agent vendor or product ("${vendor[0]}")`);
@@ -274,9 +269,61 @@ else {
   }
 }
 
+// ---------- plugin bundle limits and LICENSE parity ----------
+
+const MAX_PLUGIN_FILES = 512;
+const MAX_PLUGIN_FILE_BYTES = 256 * 1024;
+const ALLOWED_PLUGIN_EXTS = new Set([".json", ".md", ".png", ".jpg", ".jpeg", ".qnt", ".txt"]);
+
+const explicitPlugin = args.includes("--plugin");
+if (!existsSync(pluginDir)) {
+  if (explicitPlugin) fail(`${pluginDir}: plugin directory missing`);
+  else skips.push("plugins/slop is missing, so plugin directory checks are skipped");
+} else {
+  const rootLicense = join(root, "LICENSE");
+  const pluginLicense = join(pluginDir, "LICENSE");
+  if (!existsSync(pluginLicense)) {
+    fail("plugins/slop/LICENSE: missing");
+  } else if (lstatSync(pluginLicense).isSymbolicLink()) {
+    fail("plugins/slop/LICENSE: must not be a symlink");
+  } else if (existsSync(rootLicense) && !readFileSync(rootLicense).equals(readFileSync(pluginLicense))) {
+    fail("plugins/slop/LICENSE: differs from LICENSE");
+  }
+
+  const pluginFiles = [];
+  (function walkPlugin(dir) {
+    for (const name of readdirSync(dir).sort()) {
+      const full = join(dir, name);
+      const st = lstatSync(full);
+      const rel = relative(pluginDir, full).split(sep).join("/");
+      if (st.isSymbolicLink()) {
+        pluginFiles.push({ rel, symlink: true, size: st.size });
+      } else if (st.isDirectory()) {
+        walkPlugin(full);
+      } else {
+        pluginFiles.push({ rel, symlink: false, size: st.size });
+      }
+    }
+  })(pluginDir);
+
+  if (pluginFiles.length > MAX_PLUGIN_FILES) {
+    fail(`plugins/slop: ${pluginFiles.length} files exceeds limit of ${MAX_PLUGIN_FILES}`);
+  }
+  for (const f of pluginFiles) {
+    if (f.symlink) fail(`plugins/slop/${f.rel}: symlinks are not allowed`);
+    if (f.size >= MAX_PLUGIN_FILE_BYTES) fail(`plugins/slop/${f.rel}: ${f.size} bytes exceeds limit of ${MAX_PLUGIN_FILE_BYTES}`);
+    const base = f.rel.split("/").pop();
+    const dot = base.lastIndexOf(".");
+    const ext = dot > 0 ? base.slice(dot).toLowerCase() : "";
+    if (base !== "LICENSE" && !ALLOWED_PLUGIN_EXTS.has(ext)) {
+      fail(`plugins/slop/${f.rel}: file type "${ext || base}" is not text or image`);
+    }
+  }
+}
+
 for (const s of skips) console.log(`skip: ${s}`);
 if (errors.length > 0) {
   console.error(errors.map((e) => `error: ${e}`).join("\n"));
   process.exit(1);
 }
-console.log(`app-skills: ${skills.length} skills, ${hw.questions.length + safety.questions.length} questions, ${tools.length} tools, all checks pass`);
+console.log(`plugins/slop/skills: ${skills.length} skills, ${hw.questions.length + safety.questions.length} questions, ${tools.length} tools, all checks pass`);

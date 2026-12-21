@@ -83,16 +83,16 @@ test('the projects come from SLOP_PROJECTS, each a folder of the repo with a slo
 });
 
 test('the agent gets the tools of tools.json and every skill as its prompt', () => {
-  const tools = JSON.parse(readFileSync(join(ROOT, 'app-skills/slop-pipeline/tools.json'), 'utf8'));
+  const tools = JSON.parse(readFileSync(join(ROOT, 'plugins/slop/skills/slop-pipeline/tools.json'), 'utf8'));
   assert.deepEqual(allowedTools(ROOT), tools.tools.map((x) => x.name));
   for (const stub of tools.not_available) assert.ok(!allowedTools(ROOT).includes(stub.name), `${stub.name} is not available yet`);
   const prompt = systemPrompt(ROOT);
-  const at = (file) => prompt.indexOf(`===== app-skills/${file} =====`);
+  const at = (file) => prompt.indexOf(`===== plugins/slop/skills/${file} =====`);
   for (const file of ['slop-pipeline/SKILL.md', 'slop-pipeline/tools.json', 'hardware-intake/questions.json', 'quint-spec/node_template.qnt', 'safety-questions/SKILL.md', 'safety-questions/questions.json']) {
     assert.ok(at(file) > 0, file);
   }
   assert.ok(at('slop-pipeline/SKILL.md') < at('hardware-intake/SKILL.md'), 'the pipeline skill comes first');
-  assert.ok(!prompt.includes('validate.mjs ====='), 'only skill folders are in the prompt');
+  assert.ok(!prompt.includes('plugin.json'), 'only skill folders are in the prompt');
 });
 
 test('mcpConfig runs the built slop on the project manifest, as an arg array', () => {

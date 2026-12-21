@@ -61,7 +61,7 @@ A missing command or stub exits non-zero with `not implemented yet`.
 - `.claude/skills` is a symlink to `../.agents/skills`. For another tool that needs its own path, add a symlink the same way.
 - On Windows, clone inside WSL. Or turn on Developer Mode and run `git config --global core.symlinks true` before you clone. Without it, git writes each link as a text file and no agent loads this file.
 - Never copy a skill into a tool folder. Always link.
-- `app-skills/` is a different thing. It holds skills and data for the agents that the SLOP app runs. Do not mix the two folders.
+- `plugins/slop/skills/` is a different thing. It holds skills and data for the SLOP plugin and the agents that the SLOP app runs. Do not mix the two folders.
 - A skill is a folder with a `SKILL.md`. The file starts with `name` and `description` front matter.
 
 ## Hard rules
@@ -91,7 +91,7 @@ CLAUDE.md              Symlink to AGENTS.md.
 .githooks/             Fast local pre-commit and pre-push checks.
 app/                   Web app (chat, diagrams, code view, live log, devices) and its backend.
 quint/                 Quint specs, one folder per system, and trace fixtures.
-app-skills/            Skills and data for the agents that run the pipeline inside the app.
+plugins/slop/          Claude Code and Antigravity plugin, holding the pipeline skills and data (`plugins/slop/skills/`).
 cli/                   Rust crate `slop`: CLI, MCP server, generators, replay, LARP runner, signing.
 firmware/common/       Shared C components: slop_msg.h and ESP-NOW setup.
 firmware/controller/   7 inch 800x480 touch controller (Waveshare ESP32-S3-Touch-LCD-7, LVGL).
@@ -572,7 +572,7 @@ Rust CLI and app:
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 pnpm --filter app dev
 pnpm test
-node app-skills/validate.mjs    # the app skills: question files, tool names against slop mcp, Quint excerpts
+node scripts/validate-skills.mjs   # the plugin skills: question files, tool names against slop mcp, Quint excerpts, bundle limits
 node scripts/check-readme-markers.mjs   # README marker pairs
 ```
 
@@ -605,7 +605,7 @@ A system with other signals changes them through an issue.
 - The `slop` CLI holds all pipeline logic: check, trace, generate, build, replay, LARP, report.
 - The app backend spawns an agent process and gives it the `slop mcp` tools. One adapter per agent CLI.
 - The chat agent calls MCP tools. It does not run shell commands.
-- The chat agent asks the user safety questions before it proposes a spec. The questions come from `app-skills/` and follow IEC 61508, IEC 61511 and IEC 60730 themes.
+- The chat agent asks the user safety questions before it proposes a spec. The questions come from `plugins/slop/skills/` and follow IEC 61508, IEC 61511 and IEC 60730 themes.
 - The server reads the bench serial port and signs reports. It never opens another board's port.
 - The browser flashes and checks the controller and the nodes with esptool-js. Flash the bench with `idf.py`, because the server holds its port.
 - The app draws one diagram per node and one for the system, from the DOT files that `slop gen` writes.
@@ -891,7 +891,7 @@ Use [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
 ```
 
 - Types: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `perf`. Use `ci` for the CI workflow, git hooks and local check scripts.
-- Scope: the part you changed: `quint`, `cli`, `app`, `app-skills`, `controller`, `tank`, `cistern`, `bench`, `common`, `hardware`, `mechanical`. Leave it out when the change touches many parts.
+- Scope: the part you changed: `quint`, `cli`, `app`, `plugins`, `controller`, `tank`, `cistern`, `bench`, `common`, `hardware`, `mechanical`. Leave it out when the change touches many parts.
 - Subject: imperative mood, lower case, no period, at most 50 characters.
 - Body: wrap at 72 columns. Say what changed and why, not how.
 - A change to a version 0 interface adds `!` after the scope and a `BREAKING CHANGE:` footer.
@@ -928,13 +928,13 @@ GitHub Actions runs `.github/workflows/ci.yml` on pull requests, pushes to `main
 Git hooks in `.githooks/` run fast local checks before commits and pushes.
 `pnpm install` turns the hooks on with `git config core.hooksPath .githooks`.
 
-- On pull requests, CI filters by changed paths and runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, Rust unit and integration tests split across three parallel jobs, `slop gen --check`, `app-skills/validate.mjs`, `app-skills/validate.test.mjs` and `pnpm --filter app test`.
+- On pull requests, CI filters by changed paths and runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, Rust unit and integration tests split across three parallel jobs, `slop gen --check`, `scripts/validate-skills.mjs`, `scripts/validate-skills.test.mjs` and `pnpm --filter app test`.
 - On `main` and the daily schedule, CI also runs `slow-e2e`: the full `tank_pump` v1 trace test and `slop check`.
 - Firmware builds (`idf.py`), `slop emu`, `slop prove` and `slop hw check` do not run in CI; run them locally and record the results in the pull request body.
 - `pre-commit` checks the staged files in a few seconds: no secret or key, `cargo fmt --check` for Rust, `quint typecheck` for Quint, a syntax check for JavaScript and Python, and `slop gen --check` when a spec, the manifest, the generator or a generated file changes.
 - `pre-push` shares `CARGO_TARGET_DIR` across worktrees under `.git/slop-target` and caches passing subtree hashes under `.git/slop-hook-cache` when the checked paths are clean (set `SLOP_NO_HOOK_CACHE=1` to bypass).
 - For Rust changes, `pre-push` runs `cargo clippy`, `cargo test --bins` and the integration test binaries affected by the changed modules; CI runs the full Rust test matrix.
-- `pre-push` also runs `pnpm --filter app test` for `app`, `node --test app-skills/validate.test.mjs` for `app-skills`, the MCP server or Quint specs, and `slop check` for `quint/` or `slop.toml`.
+- `pre-push` also runs `pnpm --filter app test` for `app`, `node --test scripts/validate-skills.test.mjs` for `plugins/`, the MCP server or Quint specs, and `slop check` for `quint/` or `slop.toml`.
 - The hooks print which `slop` binary they run. Rebuild it after a rebase.
 - A missing tool prints `skip:` and the reason. A hook never passes or fails silently.
 - Keep tests lean but hard on the rules. Run the minimal useful check first: build, then the fast tests of the part you changed. Add a test only when it guards a hard rule or a v0 interface. Do not overtest.

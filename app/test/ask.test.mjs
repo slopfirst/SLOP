@@ -31,7 +31,7 @@ test('a safety question shows in the chat through slop mcp, and the answer reach
   const systemPromptPath = join(work, 'prompt.md');
   writeFileSync(systemPromptPath, 'test');
   // The first question of the safety-questions skill, as the agent would ask it.
-  const question = JSON.parse(readFileSync(join(root, 'app-skills/safety-questions/questions.json'), 'utf8')).questions[0].prompt;
+  const question = JSON.parse(readFileSync(join(root, 'plugins/slop/skills/safety-questions/questions.json'), 'utf8')).questions[0].prompt;
 
   const claude = createClaudeAdapter();
   const adapter = { ...claude, command: (turn) => ({ ...claude.command(turn), command: process.execPath, args: [AGENT, ...claude.command(turn).args] }) };

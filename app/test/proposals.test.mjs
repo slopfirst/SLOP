@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 test('the page reads the block that the slop-pipeline skill tells the agent to write', () => {
-  const skill = readFileSync(resolve(root, 'app-skills/slop-pipeline/SKILL.md'), 'utf8');
+  const skill = readFileSync(resolve(root, 'plugins/slop/skills/slop-pipeline/SKILL.md'), 'utf8');
   // The skill shows the block inside an example block. As it stands there it is an example, not a proposal.
   assert.deepEqual(parseProposals(skill).filter((p) => p.kind === 'file'), []);
   const example = /^````text\n([\s\S]*?)^````$/m.exec(skill)?.[1];
