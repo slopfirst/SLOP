@@ -93,7 +93,7 @@ Read, for the chosen output:
 
 Documented behavior is a design choice, not a bug.
 Report it only when a default or a common setting makes it unsafe.
-A sibling that handles the case shows the fix and makes it easier to accept.
+A sibling that handles the case shows a fix.
 
 A skipped write is a common bug: the output keeps its last level.
 State what holds the output in the failure state, with file and line.
@@ -204,7 +204,7 @@ The glue makes no safety decision.
 
 ## 7. Report
 
-Give the user:
+Give the user a local report in chat, using [report_template.md](report_template.md):
 
 - the repo, the commit and the files you modeled
 - the lint result of step 2
@@ -214,50 +214,7 @@ Give the user:
 - the generated files
 - what the model leaves out (floats, drivers, timing below one tick)
 
-For a public project, and only when the user asks for it, you may draft a
-SLOP stamp v1 comment for
-[slopfirst/SLOP#98](https://github.com/slopfirst/SLOP/issues/98). Show the
-comment to the user first and wait for a yes before anything is posted. Never
-post results for private or proprietary code. Only a `CONFIRMED` result, or a
-`LATENT` one worded as a defensive fix, goes upstream, after an independent
-refuter in a clean context and a person's OK.
-
-Then draft the upstream issue from [report_template.md](report_template.md).
-The maintainers do not know SLOP, so keep it short and plain:
-
-- Put the bug, the file and line, and the steps to reproduce first.
-- Write the steps as a user of the device would do them, not as spec actions.
-- Put the model check in its fold. The `check` tool returns only the
-  verdict. Ask the user to run `slop check --verbose` on the v1 spec and to
-  paste its end. Keep only the violation lines and the trace fields that
-  matter.
-- Keep the "Generated logic" fold only when you offer the generated code as
-  the fix. Otherwise remove it.
-- Keep the "Emulator" fold only when the firmware runs on an ESP32-S3 or an
-  ESP32-C3. You have no emulator tool. Ask the user to build the fixed
-  firmware with the repo's own build, boot its image in `esp-emu` and paste
-  the ready line. Remove the fold if it does not boot or nobody ran it.
-- End with the stamp line. Copy the `slop` version (`<ver>+<hash>`) as it is
-  from the first line of the generated logic file.
-- Use no SLOP terms outside the folds: no v1, v2, node, plant or LARP.
-
-Show the draft to the user.
-Never post an issue or a pull request to the audited repo yourself.
-The user decides.
-
-## What the audit cost (optional)
-
-After the audit, ask the user to run
-`slop usage --round <round id> --target <owner/repo> --out out/usage.json`
-in the audited repo.
-The command reads their own agent logs.
-It prints tokens and an estimated cost at API list prices.
-When you start subagents, put this line first in each brief, so their usage is counted per audit:
-
-`SLOP-AUDIT-TRACE: <round id> | <owner/repo> | <role>`
-
-Keep `usage.json` local.
-Add only the totals to the stamp or the report.
+This skill never posts or sends anything. The user decides what to do with the report.
 
 ## Honest limits
 

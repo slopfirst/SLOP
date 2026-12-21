@@ -1,62 +1,45 @@
-Title: <component>: <what goes wrong, in plain words>
+# Local audit report: <component>
 
-**<One sentence: the fault, the output that stays on, and the physical effect.>**
+- Repo: `<repo>`
+- Commit: `<commit>`
+- Files modeled: `<file>:<line>`, ...
 
-At `<commit>`, in `<file>:<line>`:
+## Summary
 
-- <what the code does when the fault comes>
-- <why the output keeps its unsafe level>
-- <which guard does not run: stop, cutoff, timeout>
+<One sentence: the fault, the unsafe output, and the physical hazard.>
 
-### Steps to reproduce
+## Lint (step 2)
 
-1. <normal start>
-2. <the fault>
-3. <the command or the wait that should stop it>
+- Command: `<command>`
+- Result: <lead on the decision, or "no warning on the decision">
 
-Expected: <the safe output>.
-Actual: <the unsafe output, and for how long>.
+## Invariant
 
-### Suggested fix
-
-<Two or three lines: what the decision must do on the fault. Add a short diff in the repo's own language only when it is clear.>
-
-<details><summary>Quint model check</summary>
-
-Rule checked: <the invariant in plain words>.
+<The invariant in plain words.>
 
 ```text
 <the invariant line from the spec>
 ```
 
-The current logic breaks the rule (Quint simulation, <samples> samples x <steps> steps, seed <seed>):
+## Counterexample (v1)
 
-```text
-<the last state of the trace, trimmed to the fields that matter>
-[violation] Found an issue (<time>).
-  ❌ <invariant>
-```
+1. <step in the trace> (`<file>:<line>`)
+2. <next step> (`<file>:<line>`)
 
-With the fix, the same check holds.
+Violated invariant: `<invariant>` (seed `<seed>`, `<samples>` samples, `<steps>` steps).
 
-</details>
+## Fix (v2)
 
-<details><summary>Generated logic</summary>
+<Short summary of the decision change in the v2 node module.>
 
-SLOP generated `logic.c` and `logic.h` from the fixed spec. The firmware keeps its drivers, reads its inputs, calls `logic_step` and writes the output.
+- `check` on v2: `<holds or violated>`
+- `replay_host` of v1 trace on v2: `<pass, or step where the node leaves the counterexample>`
+- Generated files: `<paths, or none>`
 
-```text
-<the first line of logic.c>
-```
+## What the model leaves out
 
-</details>
+- <floats, drivers, timing below one tick, or other unmodeled parts>
 
-<details><summary>Emulator</summary>
+## Honest limits
 
-The firmware targets the <ESP32-S3 or ESP32-C3>. With the fix, its image boots in the Espressif emulator (`esp-emu` <version>): <the ready line>. This shows only that it boots. The emulator runs no sensor and no fault.
-
-</details>
-
----
-
-<sub>Found with [SLOP](https://github.com/slopfirst/SLOP) · `slop <version>` · [Quint](https://github.com/informalsystems/quint) 0.35.0 · <date>. This is a check of a model of the code, not a proof of the firmware.</sub>
+This is a check of a model of the code, not a proof of the firmware. A counterexample is real only when its path exists in the source. A v2 that holds is a checked design, not a fixed firmware.

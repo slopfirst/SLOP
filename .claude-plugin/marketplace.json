@@ -11,7 +11,7 @@
       "name": "slopfirst",
       "source": "./plugins/slop",
       "description": "SLOP guided safety-spec and firmware-audit skills.",
-      "version": "0.1.1"
+      "version": "0.1.2"
     }
   ]
 }
