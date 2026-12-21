@@ -48,12 +48,15 @@ jobs:
               - '.github/workflows/**'
             app:
               - 'app/**'
+              - 'plugins/slop/skills/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
               - '.github/workflows/**'
             skills:
-              - 'app-skills/**'
+              - 'plugins/**'
+              - 'scripts/validate-skills.mjs'
+              - 'scripts/validate-skills.test.mjs'
               - 'cli/src/mcp/**'
               - 'cli/tests/fixtures/thermostat/**'
               - 'quint/**'
@@ -61,6 +64,7 @@ jobs:
               - 'pnpm-lock.yaml'
               - '.claude-plugin/**'
               - '.mcp.json'
+              - 'LICENSE'
               - '.github/workflows/**'
             quint:
               - 'quint/**'
@@ -217,13 +221,13 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Validate app-skills
+      - name: Validate skills and plugin bundle
         if: github.event_name != 'pull_request' || needs.changes.outputs.skills == 'true'
         env:
           QUINT: ${{ github.workspace }}/node_modules/.bin/quint
         run: |
-          node app-skills/validate.mjs
-          node --test app-skills/validate.test.mjs
+          node scripts/validate-skills.mjs
+          node --test scripts/validate-skills.test.mjs
       - name: Run app tests
         if: github.event_name != 'pull_request' || needs.changes.outputs.app == 'true'
         run: pnpm --filter app test

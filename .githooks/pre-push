@@ -90,12 +90,13 @@ find_slop() {
 
 find_quint() {
   for p in "${QUINT:-}" node_modules/.bin/quint "$git_common/../node_modules/.bin/quint"; do
-    [ -n "$p" ] && [ -x "$p" ] && { echo "$p"; return; }
+    [ -n "$p" ] && [ -f "$p" ] && [ -x "$p" ] && { echo "$p"; return; }
   done
   command -v quint
 }
 
 quint=$(find_quint)
+[ -n "$quint" ] && case "$quint" in /*) ;; */*) quint="$PWD/$quint" ;; esac
 [ -n "$quint" ] && export QUINT="$quint"
 
 select_rust_tests() {
@@ -202,12 +203,12 @@ if has '^(cli/|Cargo\.(toml|lock)$|\.cargo/|firmware/common/slop_ota/)'; then
 fi
 
 for pkg in app; do
-  has "^($pkg/|package\.json$|pnpm-(lock|workspace)\.yaml$)" || continue
+  has "^($pkg/|plugins/slop/skills/|package\.json$|pnpm-(lock|workspace)\.yaml$)" || continue
   if [ ! -f "$pkg/package.json" ]; then continue
   elif [ ! -d "$pkg/node_modules" ]; then skip "$pkg: run pnpm install"
   elif ! command -v pnpm >/dev/null; then skip "$pkg: pnpm not found"
   else
-    app_paths=("$pkg" package.json pnpm-lock.yaml pnpm-workspace.yaml)
+    app_paths=("$pkg" plugins/slop/skills package.json pnpm-lock.yaml pnpm-workspace.yaml)
     if paths_dirty "${app_paths[@]}"; then
       bad "$pkg: uncommitted changes in checked paths; commit or stash before pushing"
     else
@@ -225,24 +226,24 @@ for pkg in app; do
   fi
 done
 
-if has '^(app-skills/|cli/src/mcp/|\.claude-plugin/|\.mcp\.json$|quint/|cli/tests/fixtures/thermostat/|package\.json$|pnpm-lock\.yaml$)'; then
-  if [ -z "$quint" ]; then skip "app-skills: run pnpm install"
-  elif ! command -v node >/dev/null; then skip "app-skills: node not found"
+if has '^(plugins/|scripts/validate-skills(\.test)?\.mjs$|cli/src/mcp/|\.claude-plugin/|\.mcp\.json$|quint/|cli/tests/fixtures/thermostat/|package\.json$|pnpm-lock\.yaml$|LICENSE$)'; then
+  if [ -z "$quint" ]; then skip "skills: run pnpm install"
+  elif ! command -v node >/dev/null; then skip "skills: node not found"
   else
-    skills_paths=(app-skills cli/src/mcp .claude-plugin .mcp.json quint cli/tests/fixtures/thermostat package.json pnpm-lock.yaml)
+    skills_paths=(plugins scripts/validate-skills.mjs scripts/validate-skills.test.mjs cli/src/mcp .claude-plugin .mcp.json quint cli/tests/fixtures/thermostat package.json pnpm-lock.yaml LICENSE)
     if paths_dirty "${skills_paths[@]}"; then
-      bad "app-skills: uncommitted changes in checked paths; commit or stash before pushing"
+      bad "skills: uncommitted changes in checked paths; commit or stash before pushing"
     else
       node_ver=$(node -v 2>/dev/null || echo unknown)
       quint_ver=$("$quint" --version 2>/dev/null || echo unknown)
-      skills_key=$(tree_key app-skills "$node_ver|$quint_ver" "${skills_paths[@]}")
-      if cache_hit app-skills "$skills_key"; then
-        echo "cached: app-skills (${skills_key:0:12})"
+      skills_key=$(tree_key skills "$node_ver|$quint_ver" "${skills_paths[@]}")
+      if cache_hit skills "$skills_key"; then
+        echo "cached: skills (${skills_key:0:12})"
       else
-        if node --test app-skills/validate.test.mjs; then
-          cache_mark app-skills "$skills_key"
+        if node --test scripts/validate-skills.test.mjs; then
+          cache_mark skills "$skills_key"
         else
-          bad "app-skills"
+          bad "skills"
         fi
       fi
     fi

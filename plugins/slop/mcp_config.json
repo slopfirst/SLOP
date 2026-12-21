@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "slop": {
+      "command": "slop",
+      "args": ["mcp"]
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "slop",
+  "version": "0.1.0",
+  "description": "Spec, Logic, Observe, Prove: check Quint safety specs, generate C/Rust firmware logic, replay traces, and audit embedded firmware.",
+  "author": {
+    "name": "SLOP contributors"
+  },
+  "homepage": "https://slopfirst.com",
+  "repository": "https://github.com/slopfirst/SLOP",
+  "license": "Apache-2.0",
+  "keywords": [
+    "quint",
+    "formal-verification",
+    "firmware",
+    "esp32",
+    "safety",
+    "mcp"
+  ],
+  "icon": "./assets/icon.png",
+  "skills": "./skills",
+  "mcpServers": "./mcp_config.json",
+  "network": {
+    "hosts": []
+  }
+}

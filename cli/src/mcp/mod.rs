@@ -28,7 +28,7 @@
 //!    [`Server::tool`] and a function that maps the step's result to a
 //!    [`Verdict`]. Match typed errors (`quint::Verdict`), never error text.
 //!    Any other error is the verdict `error`.
-//! 4. Add the tool to `app-skills/slop-pipeline/tools.json` and to `TOOLS` in
+//! 4. Add the tool to `plugins/slop/skills/slop-pipeline/tools.json` and to `TOOLS` in
 //!    `cli/tests/mcp.rs`, and call it there. A new tool name needs a person's
 //!    approval first.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
@@ -449,9 +449,17 @@ impl Server {
 #[tool_router]
 impl Server {
     #[tool(
+        title = "Check Quint spec",
         description = "Typecheck the spec, run its tests and check the invariant with the Quint \
         simulator (`slop check`). Writes no file. Verdict: holds; violated, error, timeout or \
-        cancelled with isError, like the CLI's non-zero exit."
+        cancelled with isError, like the CLI's non-zero exit.",
+        annotations(
+            title = "Check Quint spec",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn check(
         &self,
@@ -486,10 +494,18 @@ impl Server {
     }
 
     #[tool(
+        title = "Write counterexample trace",
         description = "Write a trace that violates the invariant (`slop trace`). Writes \
         quint/traces/<system folder>/<spec stem>.itf.json and, when every node has a LARP binding, the LARP script \
         <spec stem>.larp.json next to it. Verdict: violated with the trace path; holds with isError \
-        when the simulator found no violation, like the CLI."
+        when the simulator found no violation, like the CLI.",
+        annotations(
+            title = "Write counterexample trace",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn trace(
         &self,
@@ -534,10 +550,18 @@ impl Server {
     }
 
     #[tool(
+        title = "Build firmware",
         description = "Build the firmware of a node or the bench with ESP-IDF (`slop build`). Needs \
         idf.py on PATH. Writes out/<node>/ (images and manifest.json) on success, out/<node>.tmp/ \
         (build.log, errors.json) on a failed build, and the build/ folder of the firmware \
-        project. Result: the build manifest, or the build errors. Never flashes a board."
+        project. Result: the build manifest, or the build errors. Never flashes a board.",
+        annotations(
+            title = "Build firmware",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn build(
         &self,
@@ -578,10 +602,18 @@ impl Server {
     }
 
     #[tool(
+        title = "Ask user",
         description = "Ask the user one question. Use it for the safety questions before you \
         propose a spec. Writes no file. Verdict: answered, with the answer; unanswered, when the \
         user closed the form; asked_in_chat, when the client has no answer form. After \
-        asked_in_chat, end your turn: the user's next message is the answer. Never guess an answer."
+        asked_in_chat, end your turn: the user's next message is the answer. Never guess an answer.",
+        annotations(
+            title = "Ask user",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn ask_user(
         &self,
@@ -631,9 +663,17 @@ impl Server {
     }
 
     #[tool(
+        title = "Generate firmware logic",
         description = "Generate the logic of every node (or one) and the plant model from the \
         spec (`slop gen`). Writes the files listed in `writes`: \
-        <project>/components/logic/logic.{c,h} per node, and the plant files of the bench."
+        <project>/components/logic/logic.{c,h} per node, and the plant files of the bench.",
+        annotations(
+            title = "Generate firmware logic",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn generate(
         &self,
@@ -672,9 +712,17 @@ impl Server {
     }
 
     #[tool(
+        title = "Check generated logic",
         description = "Check that every committed generated file is present and fresh \
         (`slop gen --check`). Writes no file. Verdict: fresh; stale with isError and the stale \
-        files; error when the spec cannot be read or generated."
+        files; error when the spec cannot be read or generated.",
+        annotations(
+            title = "Check generated logic",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn generate_check(
         &self,
@@ -709,9 +757,17 @@ impl Server {
     }
 
     #[tool(
+        title = "Replay trace on host",
         description = "Replay an ITF trace on the generated logic of one node, built for this \
         computer (`slop replay host`). Writes no project file. Verdict: pass; fail, no_verdict, \
-        error, timeout or cancelled with isError."
+        error, timeout or cancelled with isError.",
+        annotations(
+            title = "Replay trace on host",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn replay_host(
         &self,
@@ -752,8 +808,16 @@ impl Server {
     }
 
     #[tool(
+        title = "List serial devices",
         description = "List serial ports and chip IDs. Not available yet: slop mcp opens no \
-        serial port. A person runs `slop devices` in a terminal."
+        serial port. A person runs `slop devices` in a terminal.",
+        annotations(
+            title = "List serial devices",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn devices(&self) -> Result<CallToolResult, ErrorData> {
         Ok(unavailable(
@@ -763,8 +827,16 @@ impl Server {
     }
 
     #[tool(
+        title = "Replay LARP script on boards",
         description = "Replay a LARP script on the real boards. Not available yet: slop mcp \
-        opens no serial port."
+        opens no serial port.",
+        annotations(
+            title = "Replay LARP script on boards",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn larp(
         &self,
@@ -774,9 +846,17 @@ impl Server {
     }
 
     #[tool(
+        title = "Sign board report",
         description = "Sign the Ed25519 test report of one board (`slop report sign --node`). \
         Writes out/<node>/report.json. Requires an out-of-repo signing key (SLOP_KEY_DIR or \
-        ~/.config/slop/) and out/<node>/manifest.json from `build`."
+        ~/.config/slop/) and out/<node>/manifest.json from `build`.",
+        annotations(
+            title = "Sign board report",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
     async fn report_sign(
         &self,
@@ -816,8 +896,16 @@ impl Server {
     }
 
     #[tool(
+        title = "Verify board report",
         description = "Verify the signed Ed25519 report of one board (`slop report verify \
-        --node`). Checks the Ed25519 signature, schema, and verdict consistency. Writes no file."
+        --node`). Checks the Ed25519 signature, schema, and verdict consistency. Writes no file.",
+        annotations(
+            title = "Verify board report",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn report_verify(
         &self,

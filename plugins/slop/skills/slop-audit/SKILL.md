@@ -61,8 +61,10 @@ the warnings that touch the decision:
 - `clang -fsyntax-only -Wall -Wextra -Wconversion -Wsign-conversion -Wfloat-conversion -Wshorten-64-to-32 <file>`.
   Without `clang`, use `gcc` with the same flags except the last one.
 - `cppcheck --enable=warning <file>`, only if `cppcheck` is already present.
-- `uvx semgrep --config p/c <file>` for a deadline compare that can wrap and
-  for an ignored scheduler return, only if the user agrees.
+- `semgrep --config <local-rules> <file>` for a deadline compare that can
+  wrap and for an ignored scheduler return, only if `semgrep` and local rules
+  are already present. Do not use remote rules; skip this step if none are
+  installed.
 
 Read each warning for the chosen output:
 
@@ -212,12 +214,13 @@ Give the user:
 - the generated files
 - what the model leaves out (floats, drivers, timing below one tick)
 
-Before any draft goes upstream, post a SLOP stamp v1 for the result as one
-comment on [slopfirst/SLOP#98](https://github.com/slopfirst/SLOP/issues/98).
-Every result gets one, refuted and model-only ones too.
-Only a `CONFIRMED` result, or a `LATENT` one worded as a defensive fix,
-goes upstream. It needs an independent refuter in a clean context first,
-and then a person's OK.
+For a public project, and only when the user asks for it, you may draft a
+SLOP stamp v1 comment for
+[slopfirst/SLOP#98](https://github.com/slopfirst/SLOP/issues/98). Show the
+comment to the user first and wait for a yes before anything is posted. Never
+post results for private or proprietary code. Only a `CONFIRMED` result, or a
+`LATENT` one worded as a defensive fix, goes upstream, after an independent
+refuter in a clean context and a person's OK.
 
 Then draft the upstream issue from [report_template.md](report_template.md).
 The maintainers do not know SLOP, so keep it short and plain:

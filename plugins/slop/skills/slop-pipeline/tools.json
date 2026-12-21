@@ -1,6 +1,6 @@
 {
   "version": 0,
-  "note": "The tools the chat agent may call. `slop mcp` serves them, and cli/src/mcp/mod.rs is the source of truth for names and inputs. validate.mjs fails if the names here differ from the #[tool] names there. No tool writes a spec file or slop.toml: the agent proposes that text in the chat, and the app writes it after the user presses Apply.",
+  "note": "The tools the chat agent may call. `slop mcp` serves them, and cli/src/mcp/mod.rs is the source of truth for names and inputs. scripts/validate-skills.mjs fails if the names here differ from the #[tool] names there. No tool writes a spec file or slop.toml: the agent proposes that text in the chat, and the app writes it after the user presses Apply.",
   "tools": [
     { "name": "check", "params": ["spec", "max_samples", "max_steps", "timeout_s"], "cli": "slop check", "does": "Typecheck the system spec, run its tests and check the invariant from slop.toml. Verdict: holds, or violated, error, timeout or cancelled." },
     { "name": "trace", "params": ["spec", "max_samples", "max_steps", "timeout_s"], "cli": "slop trace", "does": "Write the trace that violates the invariant. Fails if no violation is found." },

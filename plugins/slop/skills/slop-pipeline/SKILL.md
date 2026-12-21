@@ -64,7 +64,7 @@ assumed. Never answer a question for the user.
 ## Question files
 
 `hardware-intake/questions.json` and `safety-questions/questions.json` share
-one format, checked by `validate.mjs`:
+one format, checked by `scripts/validate-skills.mjs`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |

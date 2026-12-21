@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "slop",
-      "source": "./",
+      "source": "./plugins/slop",
       "description": "SLOP pipeline MCP server and guided safety-spec / firmware-audit skills.",
       "version": "0.1.0"
     }

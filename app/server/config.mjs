@@ -1,5 +1,5 @@
 // Backend configuration: the environment, the projects, the slop binary, the MCP config that runs
-// `slop mcp`, and what the agent gets from app-skills/: its tools and its system prompt.
+// `slop mcp`, and what the agent gets from plugins/slop/skills/: its tools and its system prompt.
 import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -78,16 +78,16 @@ export function findSlopBin({ root, env = process.env }) {
 
 /** The plain names of the MCP tools the agent may call. */
 export function allowedTools(root) {
-  const spec = JSON.parse(readFileSync(join(root, 'app-skills/slop-pipeline/tools.json'), 'utf8'));
+  const spec = JSON.parse(readFileSync(join(root, 'plugins/slop/skills/slop-pipeline/tools.json'), 'utf8'));
   return spec.tools.map((t) => t.name);
 }
 
 const SKILL_FILES = /^(SKILL\.md|.+\.json|.+\.qnt)$/;
 const first = (name) => (a, b) => (a === name ? -1 : b === name ? 1 : a.localeCompare(b));
 
-/** Every app skill with its data files, in one text. The pipeline skill comes first: it drives the chat. */
+/** Every pipeline skill with its data files, in one text. The pipeline skill comes first: it drives the chat. */
 export function systemPrompt(root) {
-  const base = join(root, 'app-skills');
+  const base = join(root, 'plugins/slop/skills');
   const parts = [
     'You are the SLOP chat agent in the SLOP web app. Follow the skills below. You call only the slop MCP tools. ' +
       'When you propose spec text or a slop.toml change, show the whole file in a fenced block whose first line names the path, ' +
@@ -96,7 +96,7 @@ export function systemPrompt(root) {
   const skills = readdirSync(base).filter((d) => statSync(join(base, d)).isDirectory()).sort(first('slop-pipeline'));
   for (const skill of skills) {
     for (const file of readdirSync(join(base, skill)).filter((f) => SKILL_FILES.test(f)).sort(first('SKILL.md'))) {
-      const rel = `app-skills/${skill}/${file}`;
+      const rel = `plugins/slop/skills/${skill}/${file}`;
       parts.push(`===== ${rel} =====\n${readFileSync(join(root, rel), 'utf8')}`);
     }
   }

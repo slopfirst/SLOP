@@ -3,7 +3,7 @@
 // Copy it to quint/<system>/<node>.qnt, rename the module to the node name
 // from slop.toml, then replace the example signal `reading` and the example
 // actuator `out_on` with the node's own. It follows the generator subset in
-// AGENTS.md ("Spec rules for node modules"). `node app-skills/validate.mjs`
+// AGENTS.md ("Spec rules for node modules"). `node scripts/validate-skills.mjs`
 // typechecks this file.
 module node {
   // One box per value in the state diagram. The first value is the safe state.
