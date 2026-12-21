@@ -82,7 +82,7 @@ export function allowedTools(root) {
   return spec.tools.map((t) => t.name);
 }
 
-const SKILL_FILES = /^(SKILL\.md|.+\.json|.+\.qnt)$/;
+const SKILL_FILES = /^(SKILL\.md|.+\.json|.+\.qnt(\.txt)?)$/;
 const first = (name) => (a, b) => (a === name ? -1 : b === name ? 1 : a.localeCompare(b));
 
 /** Every pipeline skill with its data files, in one text. The pipeline skill comes first: it drives the chat. */

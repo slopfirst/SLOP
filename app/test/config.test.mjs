@@ -88,7 +88,7 @@ test('the agent gets the tools of tools.json and every skill as its prompt', () 
   for (const stub of tools.not_available) assert.ok(!allowedTools(ROOT).includes(stub.name), `${stub.name} is not available yet`);
   const prompt = systemPrompt(ROOT);
   const at = (file) => prompt.indexOf(`===== plugins/slop/skills/${file} =====`);
-  for (const file of ['slop-pipeline/SKILL.md', 'slop-pipeline/tools.json', 'hardware-intake/questions.json', 'quint-spec/node_template.qnt', 'safety-questions/SKILL.md', 'safety-questions/questions.json']) {
+  for (const file of ['slop-pipeline/SKILL.md', 'slop-pipeline/tools.json', 'hardware-intake/questions.json', 'quint-spec/node_template.qnt.txt', 'safety-questions/SKILL.md', 'safety-questions/questions.json']) {
     assert.ok(at(file) > 0, file);
   }
   assert.ok(at('slop-pipeline/SKILL.md') < at('hardware-intake/SKILL.md'), 'the pipeline skill comes first');

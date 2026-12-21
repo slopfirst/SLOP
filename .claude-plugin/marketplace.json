@@ -8,9 +8,9 @@
   },
   "plugins": [
     {
-      "name": "slop",
+      "name": "slopfirst",
       "source": "./plugins/slop",
-      "description": "SLOP pipeline MCP server and guided safety-spec / firmware-audit skills.",
+      "description": "SLOP guided safety-spec and firmware-audit skills.",
       "version": "0.1.0"
     }
   ]

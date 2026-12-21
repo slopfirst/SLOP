@@ -1,5 +1,5 @@
 {
-  "name": "slop",
+  "name": "slopfirst",
   "version": "0.1.0",
   "description": "Spec, Logic, Observe, Prove: check Quint safety specs, generate C/Rust firmware logic, replay traces, and audit embedded firmware.",
   "author": {
@@ -13,13 +13,8 @@
     "formal-verification",
     "firmware",
     "esp32",
-    "safety",
-    "mcp"
+    "safety"
   ],
-  "icon": "./assets/icon.png",
-  "skills": "./skills",
-  "mcpServers": "./mcp_config.json",
-  "network": {
-    "hosts": []
-  }
+  "icon": "./.claude-plugin/icon.png",
+  "skills": "./skills"
 }

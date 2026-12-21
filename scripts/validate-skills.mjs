@@ -257,15 +257,15 @@ for (const p of files) {
 // ---------- Quint template ----------
 
 const quint = process.env.QUINT ?? join(root, "node_modules/.bin/quint");
-const template = join(here, "quint-spec/node_template.qnt");
-if (!existsSync(template)) fail("quint-spec/node_template.qnt: missing");
-else if (args.includes("--no-typecheck")) skips.push("--no-typecheck is set, so quint-spec/node_template.qnt is not typechecked");
+const template = join(here, "quint-spec/node_template.qnt.txt");
+if (!existsSync(template)) fail("quint-spec/node_template.qnt.txt: missing");
+else if (args.includes("--no-typecheck")) skips.push("--no-typecheck is set, so quint-spec/node_template.qnt.txt is not typechecked");
 else if (!existsSync(quint)) fail(`quint not found at ${quint}: run pnpm install`);
 else {
   try {
     execFileSync(quint, ["typecheck", template], { stdio: "pipe" });
   } catch (e) {
-    fail(`quint-spec/node_template.qnt: quint typecheck failed\n${e.stdout ?? ""}${e.stderr ?? e.message}`);
+    fail(`quint-spec/node_template.qnt.txt: quint typecheck failed\n${e.stdout ?? ""}${e.stderr ?? e.message}`);
   }
 }
 
@@ -274,7 +274,7 @@ else {
 const MAX_PLUGIN_FILES = 512;
 const MAX_PLUGIN_FILE_BYTES = 256 * 1024;
 const MIN_README_WORDS = 40;
-const ALLOWED_PLUGIN_EXTS = new Set([".json", ".md", ".png", ".jpg", ".jpeg", ".qnt", ".txt"]);
+const ALLOWED_PLUGIN_EXTS = new Set([".json", ".md", ".png", ".jpg", ".jpeg", ".txt"]);
 
 function countProseWords(markdown) {
   const withoutCode = markdown.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, " ");
@@ -298,6 +298,11 @@ if (!existsSync(pluginDir)) {
     }
   }
 
+  const iconA = join(pluginDir, "assets/icon.png");
+  const iconB = join(pluginDir, ".claude-plugin/icon.png");
+  if (existsSync(iconA) && existsSync(iconB) && !readFileSync(iconA).equals(readFileSync(iconB))) {
+    fail("plugins/slop: assets/icon.png differs from .claude-plugin/icon.png");
+  }
   const rootLicense = join(root, "LICENSE");
   const pluginLicense = join(pluginDir, "LICENSE");
   if (!existsSync(pluginLicense)) {

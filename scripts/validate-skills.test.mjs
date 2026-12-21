@@ -117,17 +117,16 @@ test("plugin manifests and marketplace point at plugins/slop with valid metadata
   const claudePlugin = JSON.parse(readFileSync(join(pluginSrc, ".claude-plugin/plugin.json"), "utf8"));
   const agyPlugin = JSON.parse(readFileSync(join(pluginSrc, "plugin.json"), "utf8"));
   const marketplace = JSON.parse(readFileSync(join(repo, ".claude-plugin/marketplace.json"), "utf8"));
-  const pluginMcp = JSON.parse(readFileSync(join(pluginSrc, "mcp_config.json"), "utf8"));
   const rootMcp = JSON.parse(readFileSync(join(repo, ".mcp.json"), "utf8"));
 
-  assert.equal(claudePlugin.name, "slop");
+  assert.equal(claudePlugin.name, "slopfirst");
   assert.equal(claudePlugin.skills, "./skills");
-  assert.equal(claudePlugin.mcpServers, "./mcp_config.json");
+  assert.equal(claudePlugin.mcpServers, undefined);
+  assert.equal(existsSync(join(pluginSrc, "mcp_config.json")), false);
   assert.equal(existsSync(join(pluginSrc, claudePlugin.skills)), true);
-  assert.equal(existsSync(join(pluginSrc, claudePlugin.mcpServers)), true);
   assert.equal(existsSync(join(pluginSrc, claudePlugin.icon)), true);
 
-  assert.equal(agyPlugin.name, "slop");
+  assert.equal(agyPlugin.name, "slopfirst");
   assert.equal(agyPlugin.displayName, "SLOP");
   assert.doesNotMatch(agyPlugin.name, /^(antigravity|gemini|claude|cursor)/i);
   assert.doesNotMatch(agyPlugin.displayName, /^(antigravity|gemini|claude|cursor)/i);
@@ -136,8 +135,7 @@ test("plugin manifests and marketplace point at plugins/slop with valid metadata
   assert.ok(Array.isArray(agyPlugin.keywords) && agyPlugin.keywords.length > 0);
   assert.ok(agyPlugin.homepage && agyPlugin.author);
 
-  assert.equal(marketplace.plugins[0].name, "slop");
+  assert.equal(marketplace.plugins[0].name, "slopfirst");
   assert.equal(marketplace.plugins[0].source, "./plugins/slop");
-  assert.deepEqual(pluginMcp.mcpServers.slop, { command: "slop", args: ["mcp"] });
   assert.deepEqual(rootMcp.mcpServers.slop, { command: "slop", args: ["mcp"] });
 });
