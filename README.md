@@ -14,11 +14,11 @@
 A safety spec in. Firmware logic, a fault-injected test on real boards and a signed report out.</p>
 
 <!-- slop:audit-record:start -->
-<p align="center"><a href="https://slopfirst.com/reported/"><img src="docs/assets/audit-record.svg" width="100%" alt="Audit record: 93 projects audited, 431k GitHub stars combined, 115 results stamped (44 confirmed), 55 fix PRs opened upstream, 17 merged, 7 issues accepted. Numbers as of 2026-12-22."></a></p>
+<p align="center"><a href="https://slopfirst.com/reported/"><img src="docs/assets/audit-record.svg" width="100%" alt="Audit record: 93 projects audited, 431k GitHub stars combined, 115 results stamped (44 confirmed), 55 fix PRs opened upstream, 17 merged, 8 issues accepted. Numbers as of 2026-12-22."></a></p>
 
 We pointed it at open-source firmware: 93 projects audited, 55 fix PRs opened upstream, 17 merged so far.
 
-Audit record: 93 projects audited, 431k GitHub stars combined, 115 results stamped (44 confirmed), 55 fix PRs opened upstream, 17 merged, 7 issues accepted. Numbers as of 2026-12-22.
+Audit record: 93 projects audited, 431k GitHub stars combined, 115 results stamped (44 confirmed), 55 fix PRs opened upstream, 17 merged, 8 issues accepted. Numbers as of 2026-12-22.
 <!-- slop:audit-record:end -->
 
 ## Audit your firmware
