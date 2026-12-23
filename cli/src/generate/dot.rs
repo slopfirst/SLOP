@@ -22,7 +22,7 @@ use std::rc::Rc;
 use anyhow::{Context, Result, bail};
 
 use super::model::{Arith, Cmp, Expr, Kind, Module, Ty};
-use crate::config::{Lang, Manifest};
+use crate::config::{Lang, Manifest, Target};
 use serde_json::Value as JsonValue;
 
 /// The diagram of one node.
@@ -572,7 +572,7 @@ pub fn system(manifest: &Manifest, module: &str, ir: &JsonValue, banner: &str) -
         let _ = writeln!(
             out,
             "    graph [id=\"bench\", label={}];",
-            quote(&format!("bench, id {}, {}", bench.id, bench.target))
+            quote(&format!("bench, id {}{}", bench.id, chip(bench.target)))
         );
         let _ = writeln!(
             out,
@@ -609,7 +609,7 @@ pub fn system(manifest: &Manifest, module: &str, ir: &JsonValue, banner: &str) -
             quote(&format!("node-{name}")),
             lines(&[
                 name.to_string(),
-                format!("id {}, {}, {lang}", node.id, node.target)
+                format!("id {}{}, {lang}", node.id, chip(node.target))
             ])
         );
         if manifest.bench.is_some() {
@@ -661,6 +661,11 @@ pub fn system(manifest: &Manifest, module: &str, ir: &JsonValue, banner: &str) -
     }
     out.push_str("}\n");
     out
+}
+
+/// The chip in a board label. A board without a `target` shows none.
+fn chip(target: Option<Target>) -> String {
+    target.map(|t| format!(", {t}")).unwrap_or_default()
 }
 
 fn messages(set: &BTreeSet<Msg>) -> String {

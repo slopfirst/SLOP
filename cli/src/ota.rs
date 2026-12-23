@@ -17,7 +17,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::config::{Project, Target};
+use crate::config::{Project, Target, need_target};
 use crate::exit::{self, Code};
 
 pub const MAGIC: &[u8; 4] = b"SOTA";
@@ -492,13 +492,13 @@ pub fn command(project: &Project, node: &str, port: &str, image: &Path, log: boo
     if node == "bench" {
         bail!("the bench is flashed with idf.py, not over serial OTA");
     }
-    let target = project
+    let found = project
         .manifest
         .nodes
         .iter()
         .find(|n| n.name == node)
-        .map(|n| n.target)
         .ok_or_else(|| anyhow!("no node `{node}` in slop.toml"))?;
+    let target = need_target(node, found.target)?;
     let bytes = fs::read(image).with_context(|| format!("cannot read {}", image.display()))?;
     check_image(&bytes, target).with_context(|| image.display().to_string())?;
     eprintln!(
