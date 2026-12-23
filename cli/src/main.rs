@@ -66,7 +66,7 @@ pub enum Cmd {
         /// Write only the LARP script of this ITF trace, from the spec that made it
         #[arg(long, value_name = "ITF", conflicts_with_all = ["max_samples", "max_steps", "seed", "out"])]
         itf: Option<PathBuf>,
-        /// Write the ITF trace to this path [default: quint/traces/<system folder>/<spec name>.itf.json]
+        /// Write the ITF trace to this path [default: quint/traces/<system folder>/<spec name>[.<--invariant>].itf.json]
         #[arg(long, value_name = "FILE")]
         out: Option<PathBuf>,
         /// Print the verdict as one JSON object on stdout
@@ -229,9 +229,21 @@ pub struct RunArgs {
     /// Seed for simulation. A fixed seed runs on one core [default: quint.seed in slop.toml, else random for `check` and 1 for `trace`]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
     pub seed: Option<u64>,
+    /// Invariant to check [default: invariant in slop.toml]
+    #[arg(long, value_name = "NAME", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub invariant: Option<String>,
 }
 
 impl RunArgs {
+    /// Loads the project, with `--invariant` in place of the one in slop.toml.
+    pub fn project(&self, config: Option<&std::path::Path>) -> Result<config::Project> {
+        let mut project = config::Project::load(config)?;
+        if let Some(invariant) = &self.invariant {
+            project.manifest.invariant.clone_from(invariant);
+        }
+        Ok(project)
+    }
+
     pub fn settings(&self, base: QuintSettings) -> QuintSettings {
         QuintSettings {
             max_samples: self.max_samples.unwrap_or(base.max_samples),
@@ -284,10 +296,11 @@ fn run(cli: &Cli) -> Result<()> {
             *json,
         ),
         Cmd::Trace {
+            run,
             itf: Some(itf),
             json,
             ..
-        } => run_trace_itf_cmd(cli.config.as_deref(), cli.spec.as_deref(), itf, *json),
+        } => run_trace_itf_cmd(cli.config.as_deref(), cli.spec.as_deref(), run, itf, *json),
         Cmd::Prove {
             invariant,
             proofs,
@@ -397,16 +410,15 @@ fn run_trace_cmd(
     }
     let result = larp::script::run_trace(config, spec_override, run, out);
     if json {
-        let project = config::Project::load(config).ok();
+        let project = run.project(config).ok();
         let invariant = project.as_ref().map(|p| p.manifest.invariant.clone());
         let spec = project.as_ref().and_then(|p| p.spec(spec_override).ok());
         let spec_label = spec.as_ref().map(|s| generate::slash(s));
         let payload = match &result {
             Ok(()) => {
                 let mut v = json_out::JsonVerdict::ok("trace", "violated");
-                let itf_path = match (project.as_ref(), out, spec.as_ref()) {
-                    (Some(p), Some(o), _) => quint::resolve_cli_out(&p.root, o).ok(),
-                    (Some(p), None, Some(s)) => quint::default_trace_path(p, s).ok(),
+                let itf_path = match (project.as_ref(), spec.as_ref()) {
+                    (Some(p), Some(s)) => quint::trace_path(p, s, run, out).ok(),
                     _ => None,
                 };
                 if let Some(itf) = itf_path {
@@ -438,15 +450,16 @@ fn run_trace_cmd(
 fn run_trace_itf_cmd(
     config: Option<&std::path::Path>,
     spec_override: Option<&std::path::Path>,
+    run: &RunArgs,
     itf: &std::path::Path,
     json: bool,
 ) -> Result<()> {
     if json {
         quint::set_quiet_stdout(true);
     }
-    let result = larp::script::run_itf(config, spec_override, itf);
+    let result = larp::script::run_itf(config, spec_override, run, itf);
     if json {
-        let project = config::Project::load(config).ok();
+        let project = run.project(config).ok();
         let invariant = project.as_ref().map(|p| p.manifest.invariant.clone());
         let spec_label = project
             .as_ref()
