@@ -662,7 +662,7 @@ fn load_verifying_key(override_path: Option<&Path>) -> Result<VerifyingKey> {
 fn decode_hex(input: &str) -> Result<Vec<u8>> {
     ensure!(input.len().is_multiple_of(2), "hex string has odd length");
     let mut out = Vec::with_capacity(input.len() / 2);
-    for pair in input.as_bytes().chunks_exact(2) {
+    for pair in input.as_bytes().as_chunks::<2>().0 {
         let hi = hex_nibble(pair[0])?;
         let lo = hex_nibble(pair[1])?;
         out.push((hi << 4) | lo);

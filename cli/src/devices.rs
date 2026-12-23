@@ -223,16 +223,10 @@ fn path_basename(path: &str) -> &str {
 pub fn mac_from_by_id(path: &str) -> Option<String> {
     let base = path_basename(path);
     let rest = base.strip_prefix(ESPRESSIF_JTAG_PREFIX)?;
-    let mac_part = if let Some(idx) = rest.rfind("-if") {
-        let suffix = &rest[idx + 3..];
-        if suffix.len() == 2 && suffix.bytes().all(|b| b.is_ascii_digit()) {
-            &rest[..idx]
-        } else {
-            return None;
-        }
-    } else {
+    let (mac_part, interface) = rest.rsplit_once("-if")?;
+    if interface.len() != 2 || !interface.bytes().all(|b| b.is_ascii_digit()) {
         return None;
-    };
+    }
     normalize_mac(mac_part)
 }
 
