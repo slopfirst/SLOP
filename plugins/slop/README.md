@@ -18,7 +18,7 @@ These skills use the local `slop` command and Quint 0.35.0 that you already have
 
 ## Network
 
-The skills make no network calls.
+The plugin and its skills make no network calls. They only use your local `slop` and Quint tools.
 
 ## Honest limits
 

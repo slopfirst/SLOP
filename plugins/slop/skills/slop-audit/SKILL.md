@@ -156,8 +156,8 @@ State it in plain words for the user.
 
 ## 5. Find the counterexample
 
-Call `check` on the v1 system spec. Expect `violated`.
-Then call `trace` on it. It writes the ITF trace.
+After the user agrees, call `check` on the v1 system spec. Expect `violated`.
+Then, after the user agrees, call `trace` on it. It writes the ITF trace.
 
 If `check` holds on v1, follow "When a step fails" in the `slop-pipeline`
 skill.
@@ -184,7 +184,7 @@ stops:
       if (not(plausible)) Fault
 ```
 
-Then:
+Then, asking the user to agree before each command:
 
 1. Call `check` on the v2 system spec. Expect `holds`.
 2. Call `generate`, then `generate_check`.

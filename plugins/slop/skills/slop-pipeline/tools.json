@@ -6,8 +6,10 @@
     { "name": "trace", "params": ["spec", "max_samples", "max_steps", "timeout_s"], "cli": "slop trace", "does": "Write the trace that violates the invariant inside the project folder. Fails if no violation is found." },
     { "name": "generate", "params": ["spec", "node", "timeout_s"], "cli": "slop gen", "does": "Write the logic of every node (or one) and the plant model from the spec inside the project folder." },
     { "name": "generate_check", "params": ["spec", "node", "timeout_s"], "cli": "slop gen --check", "does": "Fail if a committed generated file is missing or stale." },
-    { "name": "build", "params": ["node", "spec", "timeout_s"], "cli": "slop build", "does": "Build the firmware of one node or the bench with the user's local ESP-IDF toolchain. Never flashes a board." },
+    { "name": "build", "params": ["node", "spec", "timeout_s"], "cli": "slop build", "does": "Build the firmware of one node or the bench inside the project folder with the user's local ESP-IDF toolchain. Never flashes a board." },
     { "name": "replay_host", "params": ["trace", "node", "spec", "timeout_s"], "cli": "slop replay host", "does": "Replay an ITF trace on the generated logic of one node locally. Verdict: pass, fail, no_verdict or error." },
+    { "name": "report_sign", "params": ["node"], "cli": "slop report sign", "does": "Write the test report of one board into out/<node>/report.json inside the project folder." },
+    { "name": "report_verify", "params": ["node"], "cli": "slop report verify", "does": "Check the test report of one board inside the project folder: schema and verdict." },
     { "name": "ask_user", "params": ["question", "choices"], "cli": null, "does": "Ask the user one question. With an answer form: verdict answered with the answer, or unanswered. Without one: verdict asked_in_chat, the question is in the chat, the turn ends, and the next user message is the answer." }
   ],
   "not_available": [

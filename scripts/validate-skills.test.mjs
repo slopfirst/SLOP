@@ -17,13 +17,9 @@ const validator = join(here, "validate-skills.mjs");
 function fullRoot(dir) {
   const root = join(dir, "root");
   const spec = JSON.parse(readFileSync(join(skillsSrc, "slop-pipeline/tools.json"), "utf8"));
-  const omitted = [{ name: "report_sign" }, { name: "report_verify" }];
   const tool = (t, text) => `    #[tool(\n        description = "${text}"\n    )]\n    async fn ${t.name}(&self) {}\n`;
   mkdirSync(join(root, "cli/src/mcp"), { recursive: true });
-  writeFileSync(
-    join(root, "cli/src/mcp/mod.rs"),
-    [...spec.tools, ...omitted].map((t) => tool(t, "Works.")).join("") + spec.not_available.map((t) => tool(t, "Not available yet.")).join(""),
-  );
+  writeFileSync(join(root, "cli/src/mcp/mod.rs"), spec.tools.map((t) => tool(t, "Works.")).join("") + spec.not_available.map((t) => tool(t, "Not available yet.")).join(""));
   for (const d of readdirSync(skillsSrc).filter((x) => existsSync(join(skillsSrc, x, "SKILL.md")))) {
     const skill = readFileSync(join(skillsSrc, d, "SKILL.md"), "utf8");
     for (const [, path, body] of skill.matchAll(/<!-- source: (\S+) -->\n```quint\n([\s\S]*?)```/g)) {
@@ -79,10 +75,9 @@ test("the skills pass against this repo, and against a synthetic root with every
 });
 
 test("a tool name that differs from the MCP server is an error", () => {
-  expectError(run({ breakIt: replaceIn("slop-pipeline/tools.json", '"name": "trace"', '"name": "traces"') }), "tools must be the expected subset of slop mcp");
+  expectError(run({ breakIt: replaceIn("slop-pipeline/tools.json", '"name": "trace"', '"name": "traces"') }), "tools must be the available tools of slop mcp");
   expectError(run({ breakIt: replaceIn("slop-pipeline/tools.json", '"name": "larp"', '"name": "larps"') }), "not_available must be the stub tools of slop mcp");
   expectError(run({ breakIt: (skills) => appendFileSync(join(skills, "../../../cli/src/mcp/mod.rs"), '    #[tool(description = "x")]\n    fn flash(&self) {}\n') }), "12 #\\[tool\\] attributes, but 11");
-  expectError(run({ breakIt: (skills) => appendFileSync(join(skills, "../../../cli/src/mcp/mod.rs"), '    #[tool(description = "Works.")]\n    async fn flash(&self) {}\n') }), "tools must be the expected subset of slop mcp");
   expectError(
     run({
       breakIt: (skills) => {
@@ -93,7 +88,7 @@ test("a tool name that differs from the MCP server is an error", () => {
         appendFileSync(join(skills, "slop-pipeline/SKILL.md"), `\nCall \`${spec.tools.at(-1).name}\`.\n`);
       },
     }),
-    "tools must be the expected subset of slop mcp",
+    "tools must be the available tools of slop mcp",
   );
 });
 
