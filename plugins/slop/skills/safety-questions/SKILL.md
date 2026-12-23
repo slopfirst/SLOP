@@ -45,7 +45,7 @@ The themes are paraphrased. Name the standard, never quote it.
 ## Produces targets
 
 Each question has a `produces` list: the spec parts its answer becomes. A
-`target` must be one of these. `scripts/validate-skills.mjs` reads this table.
+`target` must be one of these.
 
 | Target | Spec part |
 | --- | --- |

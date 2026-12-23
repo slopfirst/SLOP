@@ -2,26 +2,23 @@
 
 SLOP (Spec, Logic, Observe, Prove) checks Quint safety specs, produces counterexample traces, generates C or Rust firmware logic, replays traces on the host, and guides embedded firmware audits.
 
-## Prerequisites
-
-Requires the `slop` CLI and Quint 0.35.0 on your PATH. The plugin bundles no binaries and no MCP server.
-
-The `slop` CLI comes from https://github.com/slopfirst/SLOP.
-Quint 0.35.0 (Node 24+) comes from https://github.com/informalsystems/quint.
-Install both yourself before you use the skills. The skills never install anything.
-
-## Install
-
-Add this plugin from your tool's plugin directory.
-The repository https://github.com/slopfirst/SLOP lists the manual steps for each tool.
-
 ## What is included
 
-- Five skills: `slop-pipeline`, `slop-audit`, `quint-spec`, `safety-questions`, and `hardware-intake`.
+Five skills for local firmware safety design and audits:
+
+- `slop-pipeline`: stage order, allowed subcommands, and limits.
+- `slop-audit`: triage, model, and check a safety decision in existing firmware.
+- `quint-spec`: write Quint node, plant, and system specs.
+- `safety-questions`: gather safety requirements and draft invariants.
+- `hardware-intake`: record board, sensor, actuator, and enclosure needs.
+
+## Local tools
+
+These skills use the local `slop` command and Quint 0.35.0 that you already have on your machine. They run only the listed `slop` subcommands, only inside your project folder, and only after you agree. The plugin bundles no binaries and installs nothing.
 
 ## Network
 
-The skills make no network calls and never post or send anything. On its first run, Quint downloads its Rust evaluator to `~/.quint`.
+The plugin and its skills make no network calls. They only use your local `slop` and Quint tools.
 
 ## Honest limits
 

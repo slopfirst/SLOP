@@ -50,9 +50,8 @@ The stock boards:
 
 ## Decision
 
-Apply the `decision` rules in [questions.json](questions.json). They hold the
-material rule, the softening points and the IP table. Do not restate them
-from memory: read them from the file.
+Use the material thresholds, IP table, and decision criteria in
+[questions.json](questions.json) rather than estimating from memory.
 
 Write the decision for the user in this form, then wait for them to agree:
 
@@ -74,8 +73,8 @@ outputs.
 ## Limits
 
 - This stage picks boards and a case. It does not check a circuit. A custom
-  board is a KiCad project in `hardware/<node>/`. The user checks it outside
-  this chat: you have no tool for it. KiCad rule checks find rule errors.
+  board is a KiCad project in `hardware/<node>/`. Board layout and KiCad rule
+  checks stay outside these skills. KiCad rule checks find rule errors.
   They do not find a wrong circuit idea.
 - RF design is out of scope. The stock boards use modules with certified
   antennas.

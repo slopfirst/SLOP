@@ -2,7 +2,7 @@
   "name": "slopfirst",
   "displayName": "SLOP",
   "description": "Spec, Logic, Observe, Prove: check Quint safety specs, generate C/Rust firmware logic, replay traces, and audit embedded firmware.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "logo": "assets/icon.png",
   "author": {
     "name": "SLOP contributors",
