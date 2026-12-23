@@ -56,6 +56,29 @@ fn check_on_thermostat_fixture_holds_on_v2_and_fails_on_v1() {
 }
 
 #[test]
+fn check_uses_the_seed_of_the_flag_then_of_the_manifest() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    let project = tempfile::tempdir().unwrap();
+    copy_dir(Path::new(FIXTURE), project.path());
+    let check = |args: &[&str]| {
+        let args = [&["check", "--verbose", "--max-samples=10"], args].concat();
+        let out = slop(project.path(), &quint, &args);
+        assert!(out.status.success());
+        text(&out)
+    };
+
+    assert!(!check(&[]).contains("--seed="));
+
+    let manifest = project.path().join("slop.toml");
+    let toml = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, format!("{toml}seed = 7\n")).unwrap();
+    assert!(check(&[]).contains("--seed=7"));
+    assert!(check(&["--seed=8"]).contains("--seed=8"));
+}
+
+#[test]
 fn check_reports_missing_quint_with_install_hint() {
     let project = tempfile::tempdir().unwrap();
     copy_dir(Path::new(FIXTURE), project.path());

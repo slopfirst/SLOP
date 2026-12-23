@@ -63,7 +63,8 @@ pub struct Bench {
 pub struct QuintSettings {
     pub max_samples: u32,
     pub max_steps: u32,
-    pub seed: u64,
+    /// `slop check` without one uses a random seed on every core; `slop trace` uses 1.
+    pub seed: Option<u64>,
 }
 
 impl Default for QuintSettings {
@@ -71,7 +72,7 @@ impl Default for QuintSettings {
         Self {
             max_samples: 10_000,
             max_steps: 100,
-            seed: 1,
+            seed: None,
         }
     }
 }
@@ -123,7 +124,10 @@ impl Manifest {
             self.quint.max_steps > 0,
             "`quint.max_steps` must be at least 1"
         );
-        ensure!(self.quint.seed > 0, "`quint.seed` must be at least 1");
+        ensure!(
+            self.quint.seed != Some(0),
+            "`quint.seed` must be at least 1"
+        );
 
         let mut names = HashSet::new();
         let mut ids = HashMap::new();
@@ -400,7 +404,7 @@ proofs = "quint/tank_pump/controller_proof_v2.lean"
         assert_eq!(bench.module, "plant");
         assert_eq!(manifest.quint.max_samples, 1000);
         assert_eq!(manifest.quint.max_steps, 400);
-        assert_eq!(manifest.quint.seed, 1);
+        assert_eq!(manifest.quint.seed, None);
         let prove = manifest.prove.unwrap();
         assert_eq!(prove.invariant.as_deref(), Some("pump_fresh"));
     }
@@ -452,7 +456,7 @@ project = "firmware/router"
         let text = format!("{NODE_TOML}\n[quint]\nmax_steps = 40\nseed = 42\n");
         let manifest = Manifest::parse(&text).unwrap();
         assert_eq!(manifest.quint.max_steps, 40);
-        assert_eq!(manifest.quint.seed, 42);
+        assert_eq!(manifest.quint.seed, Some(42));
         assert_eq!(
             manifest.quint.max_samples,
             QuintSettings::default().max_samples
