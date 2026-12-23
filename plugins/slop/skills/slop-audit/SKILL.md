@@ -18,8 +18,9 @@ Write every spec with the `quint-spec` skill.
 ## 1. Triage
 
 Read the repo before you model anything.
-The tools in `tools.json` cannot read files.
-Ask the user to paste each file you need, one file per message.
+Read only files inside the user's project folder.
+If file reading is not available, ask the user to paste each file you need,
+one file per message.
 
 Look for a discrete safety decision that drives an actuator:
 
@@ -27,7 +28,7 @@ Look for a discrete safety decision that drives an actuator:
 - an interlock (door, lid, flow, cover)
 - a battery or charge rule that opens or closes a path
 - a watchdog, a timeout or a failsafe mode
-- a mode change that a user, a remote command or a profile can start
+- a mode change that a user, a serial or wireless input, or a profile can start
 
 Skip code outside the generator subset of the `quint-spec` skill:
 
@@ -47,31 +48,26 @@ Write down, for each candidate:
 
 Pick one candidate. Tell the user which one and why. Ask before you go on.
 
-## 2. Run a cheap lint
+## 2. Check compiler warnings (optional)
 
-A linter is a lead, not a proof.
+A compiler warning is a lead, not a proof.
 It finds only a bug that one expression shows, such as a 16-bit overflow.
 It does not model time, state, event order or faults.
-Do this step only if the user can run commands in the repo.
-Use only tools that are already present. Never ask the user to install one.
+Skip this step if the user does not have a C or C++ compiler set up for the
+project.
+Never run linters yourself and never ask the user to install one.
 
-Ask the user to run these on the files of the chosen candidate and to paste
-the warnings that touch the decision:
-
-- `clang -fsyntax-only -Wall -Wextra -Wconversion -Wsign-conversion -Wfloat-conversion -Wshorten-64-to-32 <file>`.
-  Without `clang`, use `gcc` with the same flags except the last one.
-- `cppcheck --enable=warning <file>`, only if `cppcheck` is already present.
-- `semgrep --config <local-rules> <file>` for a deadline compare that can
-  wrap and for an ignored scheduler return, only if `semgrep` and local rules
-  are already present. Do not use remote rules; skip this step if none are
-  installed.
+If the user already has `clang` or `gcc` set up for the project, they may run
+a syntax-only warning check (such as `-fsyntax-only -Wall -Wextra -Wconversion
+-Wsign-conversion`) on the candidate file and share warnings that touch the
+decision.
 
 Read each warning for the chosen output:
 
 - A narrowing assignment, a sign mix or a float cast on an input or a limit
   is a lead. Check it in the source.
 - Skip warnings in code outside the decision.
-- Keep the result for the report: the command, and the lead or "no warning
+- Keep the result for the report: the check used, and the lead or "no warning
   on the decision".
 
 Model a lead in step 4, or confirm it by hand in the source.
@@ -100,9 +96,8 @@ State what holds the output in the failure state, with file and line.
 
 ## 4. Model the current logic (v1)
 
-Work in a SLOP project that the app lists, with its own `slop.toml`.
-Never replace the `slop.toml` of another system.
-If no free project exists, ask the user to add one.
+Work in a project folder with its own `slop.toml`.
+Never overwrite the `slop.toml` of another system.
 Propose every file as the "Files" section of the `slop-pipeline` skill says.
 
 Put the specs in `quint/<system>/`.
@@ -142,7 +137,7 @@ Then add the faults that the real board can meet, as named actions:
 - sensor disconnect or a fault flag
 - a stale or a frozen reading
 - a lost, late or repeated message
-- a user or remote command during a fault
+- a user or wireless input during a fault
 - a restart, and a 32-bit timer wrap
 
 Each fault is a named action that sets a flag, plus one that clears it:
@@ -207,14 +202,14 @@ The glue makes no safety decision.
 Give the user a local report in chat, using [report_template.md](report_template.md):
 
 - the repo, the commit and the files you modeled
-- the lint result of step 2
+- the warning check result of step 2
 - the invariant, in plain words
 - the counterexample, step by step, each step with its source line
 - the v2 change, and the `check` result on v2
 - the generated files
 - what the model leaves out (floats, drivers, timing below one tick)
 
-This skill never posts or sends anything. The user decides what to do with the report.
+The report stays local in this chat. The user decides what to do with it.
 
 ## Honest limits
 
@@ -223,5 +218,5 @@ This skill never posts or sends anything. The user decides what to do with the r
 - A v2 that holds is a checked design, not a fixed firmware. The firmware is
   fixed only after the generated logic replaces the old decision and the board
   passes its tests.
-- A lint warning is a lead. A clean lint says nothing about time or faults.
+- A compiler warning is a lead. Clean warnings say nothing about time or faults.
 - The check covers only the faults you model and the steps you allow.

@@ -23,9 +23,9 @@ show a real trace. The demo keeps `system_v1.qnt` (stale-reading bug) next to
 which holds the shared model: the plant, the network, time, the faults and
 the invariants. Only the controller module differs.
 
-No tool writes these files. You propose the full text of each file, with its
-path, and every `slop.toml` change in the chat. The app writes them only after
-the user presses Apply. See "Files" in the `slop-pipeline` skill.
+Propose the full text of each file, with its path, and every `slop.toml`
+change in the chat first. Write or apply them only inside the project folder
+after the user agrees. See "Files" in the `slop-pipeline` skill.
 
 Every module and node name must match `^[a-z][a-z0-9_]{0,31}$`.
 
@@ -77,8 +77,7 @@ no `now_ms`.
 
 ## Demo: tank and pump
 
-These excerpts come from `quint/tank_pump/`. The skills check
-(`scripts/validate-skills.mjs`) fails if one no longer matches its file.
+These excerpts come from the tank and pump demo spec in `quint/tank_pump/`.
 
 A node that only reports. It makes no safety decision:
 

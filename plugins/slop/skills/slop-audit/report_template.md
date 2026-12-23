@@ -8,9 +8,9 @@
 
 <One sentence: the fault, the unsafe output, and the physical hazard.>
 
-## Lint (step 2)
+## Warnings (step 2)
 
-- Command: `<command>`
+- Check: `<compiler check, or skipped>`
 - Result: <lead on the decision, or "no warning on the decision">
 
 ## Invariant

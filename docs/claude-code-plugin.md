@@ -29,6 +29,7 @@ from your `PATH`. The plugin bundles no binaries.
 
    `slop` finds Quint via the `QUINT` environment variable, then
    `node_modules/.bin/quint` (walking up from the project root), then `PATH`.
+   On its first run, Quint downloads its Rust evaluator to `~/.quint`.
 
 ## 2. Install the plugin
 

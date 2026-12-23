@@ -160,6 +160,10 @@ if (!safety.questions.some((q) => list(q?.produces).some((p) => p.target === "in
 // ---------- tools ----------
 
 const MCP = "cli/src/mcp/mod.rs";
+// Live MCP tools intentionally omitted from the plugin bundle (signing-key
+// report tools that the skills do not need). Every other live MCP tool must
+// appear in tools.json so drift is still caught.
+const OMITTED_FROM_PLUGIN = new Set(["report_sign", "report_verify"]);
 const toolsFile = json("slop-pipeline/tools.json");
 const tools = list(toolsFile.tools);
 const stubs = list(toolsFile.not_available);
@@ -185,7 +189,12 @@ else {
   if (served.length === 0) fail(`${MCP}: no #[tool] found`);
   else if (marks !== served.length) fail(`${MCP}: ${marks} #[tool] attributes, but ${served.length} of them sit right above an \`async fn\``);
   else {
-    if (sorted(tools) !== sorted(live)) fail(`slop-pipeline/tools.json: tools must be the available tools of slop mcp: ${sorted(live)}`);
+    const liveNames = new Set(live.map((t) => t.name));
+    const expected = live.filter((t) => !OMITTED_FROM_PLUGIN.has(t.name));
+    const unknown = tools.filter((t) => !liveNames.has(t.name));
+    if (unknown.length > 0 || sorted(tools) !== sorted(expected)) {
+      fail(`slop-pipeline/tools.json: tools must be the expected subset of slop mcp: ${sorted(expected)}`);
+    }
     if (sorted(stubs) !== sorted(dead)) fail(`slop-pipeline/tools.json: not_available must be the stub tools of slop mcp: ${sorted(dead) || "none"}`);
   }
 }
