@@ -39,7 +39,8 @@ Two labels, never mixed:
 
 Scope:
 
-- Only ESP32 projects, because `esp-emu` can boot their firmware. Other boards are out of scope for now. We can reconsider.
+- Design path: only ESP32 projects, because `esp-emu` can boot their firmware. Other boards are out of scope for now. We can reconsider.
+- Audit path: C, C++ and Rust firmware for any chip. The host harness needs no board. Only ESP32 firmware also boots in `esp-emu`.
 - The 4-board tank and pump rig is the demo bench, not the target. It is not connected to a development machine all the time. A person sets it up for a demo or a board run.
 
 ## Status

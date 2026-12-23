@@ -6,8 +6,7 @@
   <a href="https://quint.sh"><img alt="Spec in Quint" src="https://img.shields.io/badge/spec-Quint-2a6a9b?style=flat-square"></a>
   <a href="cli/"><img alt="CLI in Rust" src="https://img.shields.io/badge/cli-Rust-2a6a9b?style=flat-square&logo=rust"></a>
   <a href="firmware/"><img alt="Firmware on ESP-IDF" src="https://img.shields.io/badge/firmware-ESP--IDF-2a6a9b?style=flat-square&logo=espressif"></a>
-  <a href="https://slopfirst.com/reported/"><img alt="93 projects audited" src="https://img.shields.io/badge/audited-93_projects-2a6a9b?style=flat-square"></a>
-  <a href="https://slopfirst.com/reported/"><img alt="16 fixes merged upstream" src="https://img.shields.io/badge/merged_upstream-16-17171a?style=flat-square"></a>
+  <a href="https://slopfirst.com/reported/"><img alt="Receipts of the fixes merged upstream" src="https://img.shields.io/badge/merged_upstream-see_the_receipts-17171a?style=flat-square"></a>
 </p>
 
 <p align="center"><b>Firmware verification and audits for makers of embedded products.</b><br>
@@ -24,6 +23,7 @@ Audit record: 94 projects audited, 433k GitHub stars combined, 116 results stamp
 ## Audit your firmware
 
 SLOP looks for safety bugs in the firmware you already have, and proves each one on your real source.
+It reads C, C++ and Rust, for any chip.
 You get the bugs, the fixes, and a record of what was tested and what was not.
 
 These are the standards we work toward.
@@ -39,6 +39,7 @@ Today we write the rules for each product by hand.
 The result is evidence for your test lab, not a certification.
 Only an accredited body certifies.
 
+[What you get, how it works and what it does not cover](https://slopfirst.com/firmware-audit/).
 To ask for an audit, write to [contact@slopfirst.com](mailto:contact@slopfirst.com).
 
 ## How SLOP works
@@ -99,8 +100,10 @@ Two labels stay separate:
 - **Maturity** of a design: Concept, Prototype (dev board) or Product (made board).
 - **Test level** of a result: model, emulator, dev board or made board. A result never claims a higher level than it reached.
 
-Scope: ESP32 only, because `esp-emu` can boot its firmware.
+Scope of the design path: ESP32 only, because `esp-emu` can boot its firmware.
 Other boards are out of scope for now.
+An audit has no such limit: the proof runs in a host harness on a computer, so it takes firmware for any chip.
+Only firmware for the ESP32 also boots in the emulator.
 
 ## Pipeline
 
@@ -226,10 +229,10 @@ The test is about how the sensors, the network and the controller interact:
 - KiCad rule checks find rule errors. They do not find a wrong circuit idea.
 - A signed report is evidence. It is not a certification.
 
-## Plugins and MCP
+## Use SLOP from Claude Code, Antigravity or MCP
 
-Use SLOP from Claude Code, Antigravity, or any MCP-compatible agent in another
-repository without running the web app. See
+SLOP is also a plugin and an MCP server that check embedded firmware for safety bugs.
+They work in any repository, with Claude Code, Antigravity or another MCP-compatible agent, without the web app. See
 [docs/claude-code-plugin.md](docs/claude-code-plugin.md) for install and
 quickstart instructions (`claude plugin marketplace add slopfirst/SLOP` or
 `agy plugin install https://github.com/slopfirst/SLOP/tree/main/plugins/slop`).
