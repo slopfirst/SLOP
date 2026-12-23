@@ -121,6 +121,35 @@ fn check_and_trace_take_the_invariant_of_the_flag() {
 }
 
 #[test]
+fn check_warns_when_gen_does_not_accept_the_spec() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    let project = tempfile::tempdir().unwrap();
+    copy_dir(Path::new(FIXTURE), project.path());
+    let check = || {
+        let out = slop(project.path(), &quint, &["check", "--max-samples=10"]);
+        assert!(out.status.success(), "{}", text(&out));
+        text(&out)
+    };
+    assert!(!check().contains("slop gen"));
+
+    // The diagram and `state_id` need `mode`. The model runs without it.
+    let node = project.path().join("quint/thermostat/heater_v2.qnt");
+    let source = fs::read_to_string(&node)
+        .unwrap()
+        .replace("{ mode: ", "{ phase: ")
+        .replace("s.mode", "s.phase");
+    fs::write(&node, source).unwrap();
+    let said = check();
+    assert!(
+        said.contains("`slop gen` does not accept this spec"),
+        "{said}"
+    );
+    assert!(said.contains("must have a field `mode`"), "{said}");
+}
+
+#[test]
 fn check_reports_missing_quint_with_install_hint() {
     let project = tempfile::tempdir().unwrap();
     copy_dir(Path::new(FIXTURE), project.path());

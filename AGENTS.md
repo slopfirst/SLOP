@@ -345,7 +345,7 @@ Without a seed, `slop check` runs random samples on every core. With one it repe
 `slop` finds Quint in the `QUINT` variable, then in `node_modules/.bin`, then on `PATH`.
 
 ```sh
-slop check                                          # typecheck, test, run the invariant (add --verbose for full Quint output; --exhaustive for Apalache)
+slop check                                          # typecheck, test, run the invariant (add --verbose for full Quint output; --exhaustive for Apalache). Warns if `slop gen` does not accept the spec
 slop check --spec quint/tank_pump/system_v1.qnt     # same, on v1
 slop trace --spec quint/tank_pump/system_v1.qnt     # write the violating trace and its LARP script
 slop trace --spec quint/tank_pump/system_v1.qnt --itf quint/traces/v1.itf.json   # LARP script of a committed trace

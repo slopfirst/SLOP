@@ -119,10 +119,15 @@ impl Quint {
     }
 
     pub fn typecheck(&self, spec: &Path, verbose: bool) -> Result<()> {
+        let key = self.memo_key(spec);
         let args = vec!["typecheck".into(), spec.into()];
         self.run_expect_success(args, verbose, || {
             format!("quint typecheck failed on {}", spec.display())
-        })
+        })?;
+        if let Some((path, hash)) = key {
+            self.memo().typechecked.insert(path, hash);
+        }
+        Ok(())
     }
 
     /// Canonical path and content hash of `spec` and its imports, or `None` if
@@ -139,17 +144,12 @@ impl Quint {
 
     /// Like `typecheck`, but asks Quint once per spec state in this run.
     pub fn typecheck_once(&self, spec: &Path) -> Result<()> {
-        let key = self.memo_key(spec);
-        if let Some((path, hash)) = &key
-            && self.memo().typechecked.get(path) == Some(hash)
+        if let Some((path, hash)) = self.memo_key(spec)
+            && self.memo().typechecked.get(&path) == Some(&hash)
         {
             return Ok(());
         }
-        self.typecheck(spec, false)?;
-        if let Some((path, hash)) = key {
-            self.memo().typechecked.insert(path, hash);
-        }
-        Ok(())
+        self.typecheck(spec, false)
     }
 
     /// The IR and the source map of `spec` as JSON text. Asks Quint once per spec state in this run.
@@ -493,7 +493,15 @@ fn check_with_mode(
 ) -> Result<()> {
     let invariant = &project.manifest.invariant;
 
-    quint.typecheck(spec, verbose)?;
+    if verbose {
+        quint.typecheck(spec, true)?;
+    } else {
+        quint.typecheck_once(spec)?;
+    }
+    // Quint accepts more than the generator. Say so now, not after the model is done.
+    if let Err(err) = generate::render(project, quint, spec, None) {
+        eprintln!("slop: warning: `slop gen` does not accept this spec: {err:#}");
+    }
     let text = fs::read_to_string(project.root.join(spec))
         .with_context(|| format!("cannot read {}", spec.display()))?;
     warn_constants_above_budget(&text, settings.max_steps);
