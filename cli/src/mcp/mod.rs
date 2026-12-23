@@ -881,6 +881,8 @@ impl Server {
                         out: None,
                         chip_id: None,
                         traces: &[],
+                        not_tested: &[],
+                        known_risks: &[],
                     },
                 )
             })

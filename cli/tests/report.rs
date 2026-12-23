@@ -93,7 +93,13 @@ fn report_sign_and_verify_round_trip_rejects_tamper_wrong_key_and_in_repo_key() 
             "--key",
             key_path.to_str().unwrap(),
             "--trace",
-            "v1:pass:10:3",
+            "v1:pass:10:3:dev_board",
+            "--trace",
+            "v2:pass:20::model",
+            "--not-tested",
+            "OTA power loss",
+            "--known-risk",
+            "32-bit now_ms wraps after 24.8 days",
         ],
     );
     assert_eq!(sign.status.code(), Some(0), "{}", common::text(&sign));
@@ -109,8 +115,59 @@ fn report_sign_and_verify_round_trip_rejects_tamper_wrong_key_and_in_repo_key() 
     assert_eq!(parsed["chip_id"], "aa:bb:cc:dd:ee:ff");
     assert_eq!(parsed["verdict"], "pass");
     assert_eq!(parsed["firmware_size"], 65536);
+    assert_eq!(parsed["traces"][0]["test_level"], "dev_board");
+    assert_eq!(parsed["traces"][1]["divergence"], Value::Null);
+    assert_eq!(parsed["traces"][1]["test_level"], "model");
+    assert_eq!(parsed["not_tested"], serde_json::json!(["OTA power loss"]));
+    assert_eq!(
+        parsed["known_risks"],
+        serde_json::json!(["32-bit now_ms wraps after 24.8 days"])
+    );
     assert!(parsed["signature"].as_str().unwrap().len() == 128);
     assert!(parsed["key_id"].as_str().unwrap().len() == 16);
+
+    // Invalid test_level must be rejected.
+    let bad_level = common::slop_cmd(
+        project_dir.path(),
+        &[
+            "report",
+            "sign",
+            "--node",
+            "heater",
+            "--key",
+            key_path.to_str().unwrap(),
+            "--trace",
+            "v1:pass:10::production",
+        ],
+    );
+    assert_eq!(bad_level.status.code(), Some(1));
+    assert!(
+        common::text(&bad_level).contains("invalid test level"),
+        "{}",
+        common::text(&bad_level)
+    );
+
+    // Tampered test_level must fail signature verification.
+    let tampered_level_path = project_dir.path().join("out/heater/tampered_level.json");
+    fs::write(
+        &tampered_level_path,
+        raw.replace(
+            "\"test_level\":\"dev_board\"",
+            "\"test_level\":\"made_board\"",
+        ),
+    )
+    .unwrap();
+    let tampered_level = common::slop_cmd(
+        project_dir.path(),
+        &[
+            "report",
+            "verify",
+            tampered_level_path.to_str().unwrap(),
+            "--pubkey",
+            pub_path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tampered_level.status.code(), Some(1));
 
     // Verify fresh report -> succeeds.
     let ok = common::slop_cmd(
