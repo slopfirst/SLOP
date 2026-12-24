@@ -26,6 +26,11 @@
 //!
 //! Any other trace must match at every step. A difference is a FAIL.
 //!
+//! An input that `--spec` passes, such as a new constant, may differ from the
+//! one the run had. Then the logic of the trace's own spec is NOT INVOLVED, or
+//! a PASS on any other trace, and other logic gets no verdict
+//! ([`same_inputs`]).
+//!
 //! A trace where power returns to a sensor node gives NO VERDICT, exit code 3
 //! ([`Restart`]): the spec restarts the node in its init state, and the
 //! harness cannot restart the logic.
@@ -38,9 +43,11 @@
 //! cannot replay a given ITF file, which is what this command does.
 
 pub(crate) mod binding;
+mod eval;
 mod harness;
 pub(crate) mod itf;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -51,6 +58,7 @@ use crate::exit;
 use crate::generate;
 use crate::json_out::JsonVerdict;
 use crate::quint::Quint;
+use binding::Origin;
 use harness::{Harness, Leaf, LeafType, Val};
 use itf::Trace;
 
@@ -179,7 +187,7 @@ fn host_inner(
         .as_ref()
         .is_some_and(|(_, path)| Some(path) == resolve(spec).as_ref());
 
-    let logic = replay(project, quint, spec, node, entry.lang, &trace)?;
+    let mut logic = replay(project, quint, spec, node, entry.lang, &trace)?;
     let source_logic = match &source {
         Some((name, path)) if !same_spec => Some(own_logic(
             project,
@@ -193,6 +201,16 @@ fn host_inner(
         )?),
         _ => None,
     };
+    same_inputs(
+        project,
+        quint,
+        spec,
+        node,
+        entry.lang,
+        &trace,
+        source_logic.as_ref(),
+        &mut logic,
+    )?;
     let same_logic = source_logic.is_some_and(|own| own.code == logic.code);
 
     let last = trace.states.len() - 1;
@@ -306,18 +324,16 @@ fn own_spec(project: &Project, trace: &Trace, label: &str) -> Result<Option<(Str
     let source = trace.source.as_deref().ok_or_else(|| {
         anyhow!("trace {label} is a counterexample without `#meta.source`. Replay needs the spec that made it")
     })?;
-    let path = project
-        .root
-        .join(source)
-        .canonicalize()
-        .ok()
-        .filter(|p| p.is_file())
-        .ok_or_else(|| {
-            anyhow!(
-                "the spec of trace {label} ({source}, from `#meta.source`) is not in this project"
-            )
-        })?;
+    let path = source_path(project, source).ok_or_else(|| {
+        anyhow!("the spec of trace {label} ({source}, from `#meta.source`) is not in this project")
+    })?;
     Ok(Some((source.to_string(), path)))
+}
+
+/// The spec file `source` of a trace, if this project has it.
+fn source_path(project: &Project, source: &str) -> Option<PathBuf> {
+    let path = project.root.join(source).canonicalize().ok()?;
+    path.is_file().then_some(path)
 }
 
 /// The logic of the trace's own spec must follow the whole trace, or the
@@ -350,6 +366,96 @@ fn own_logic(
         ));
     }
     Ok(own)
+}
+
+/// Judges `logic` only on inputs that the run of the trace had. The spec of
+/// `logic` passes what it passes: another variable, a new constant, a value
+/// that it computes with the fixed logic of another node. `own`, the logic of
+/// the spec that made the trace, followed it on the true inputs. When an input
+/// differs from the one `own` got, up to the step that decides, the same logic
+/// still follows the trace, and other logic has no verdict. An input that
+/// `own` lacks must be in the trace.
+#[allow(clippy::too_many_arguments)]
+fn same_inputs(
+    project: &Project,
+    quint: &Quint,
+    spec: &Path,
+    node: &str,
+    lang: Lang,
+    trace: &Trace,
+    own: Option<&Replayed>,
+    logic: &mut Replayed,
+) -> Result<()> {
+    let last = logic.divergence.as_ref().map_or(usize::MAX, |(k, _)| *k);
+    let given: Vec<_> = logic
+        .inputs
+        .iter()
+        .filter(|((k, _), (_, origin))| *k <= last && *origin != Origin::Unknown)
+        .collect();
+    let in_trace = given
+        .iter()
+        .all(|(_, (_, origin))| *origin == Origin::Trace);
+    let no_verdict = |why: String| {
+        exit::error(
+            exit::Code::NoVerdict,
+            format!("node `{node}`: {why}. Replay cannot judge this node"),
+        )
+    };
+    let read;
+    let own = match own {
+        Some(own) => own,
+        // `spec` made this counterexample.
+        None if trace.violation => return Ok(()),
+        None => {
+            let source = trace.source.as_deref().unwrap_or_default();
+            let Some(path) = source_path(project, source) else {
+                if in_trace {
+                    return Ok(());
+                }
+                return Err(no_verdict(
+                    "this spec gives inputs that are not in the trace, and `#meta.source` of the \
+                     trace names no spec in this project, so replay cannot tell whether the run \
+                     had these inputs"
+                        .to_string(),
+                ));
+            };
+            if Some(&path) == project.root.join(spec).canonicalize().ok().as_ref() {
+                return Ok(());
+            }
+            read = replay(project, quint, &path, node, lang, trace)?;
+            if read.divergence.is_some() {
+                if in_trace {
+                    return Ok(());
+                }
+                return Err(no_verdict(format!(
+                    "this spec gives inputs that are not in the trace, and the logic of {source}, \
+                     the spec of the trace, differs from it, so replay cannot tell whether the \
+                     run had these inputs"
+                )));
+            }
+            &read
+        }
+    };
+    for (at, (value, origin)) in given {
+        let was = match own.inputs.get(at) {
+            None if *origin == Origin::Trace => continue,
+            Some((was, origin)) if was == value && *origin != Origin::Unknown => continue,
+            Some((_, Origin::Unknown)) => "passed a value that replay does not know".to_string(),
+            Some((was, _)) => format!("passed {was}"),
+            None => "does not pass this input there".to_string(),
+        };
+        if own.code == logic.code {
+            logic.divergence = None;
+            return Ok(());
+        }
+        let (k, path) = at;
+        return Err(no_verdict(format!(
+            "input `{path}`, action `{}`: at step {k} this spec passes {value}, but the spec of \
+             the trace {was}, so the run does not show what the logic does with {value}",
+            trace.action(*k)
+        )));
+    }
+    Ok(())
 }
 
 /// The logic of the trace's own spec differs from the trace. A step call
@@ -393,7 +499,17 @@ pub(crate) fn divergence(
         )?),
         _ => None,
     };
-    let logic = replay(project, quint, spec, node, lang, trace)?;
+    let mut logic = replay(project, quint, spec, node, lang, trace)?;
+    same_inputs(
+        project,
+        quint,
+        spec,
+        node,
+        lang,
+        trace,
+        own.as_ref(),
+        &mut logic,
+    )?;
     if let Some((k, fields)) = &logic.divergence {
         print_difference(trace, *k, fields);
     }
@@ -495,6 +611,8 @@ struct Replayed {
     unknown: Vec<String>,
     /// The node has a `now_ms` input.
     now_ms: bool,
+    /// The value of each input per trace step, and how replay knows it.
+    inputs: BTreeMap<(usize, String), (Val, Origin)>,
 }
 
 /// A verdict that rests on an input that neither the trace nor the spec
@@ -591,6 +709,7 @@ fn replay(
 
     // Run once per value of the inputs that the trace and the spec do not
     // give. If the verdict changes with them, replay cannot judge the node.
+    let mut given = BTreeMap::new();
     let mut divergence: Option<Option<(usize, Diff)>> = None;
     for fill in 0..binding.fills() {
         let mut counts = Vec::new();
@@ -598,6 +717,7 @@ fn replay(
         for k in 1..trace.states.len() {
             let step = binding
                 .inputs(
+                    k,
                     trace.action(k),
                     &trace.states[k - 1],
                     &trace.states[k],
@@ -608,6 +728,10 @@ fn replay(
                 })?;
             counts.push(step.len());
             for input in step {
+                for (path, value) in &input {
+                    let origin = binding.origin(trace.action(k), path);
+                    given.insert((k, path.clone()), (value.clone(), origin));
+                }
                 inputs.push(order(input, &harness.input)?);
             }
         }
@@ -639,6 +763,7 @@ fn replay(
         missing: binding.missing.clone(),
         unknown: binding.unknown.clone(),
         now_ms: harness.input.iter().any(|leaf| leaf.path == "now_ms"),
+        inputs: given,
     })
 }
 
@@ -752,6 +877,7 @@ mod tests {
             missing: Vec::new(),
             unknown: unknown.iter().map(|s| (*s).to_string()).collect(),
             now_ms,
+            inputs: Default::default(),
         }
     }
 
