@@ -341,6 +341,7 @@ Use `cargo run -p slop -- <command>`, or install the binary with `cargo install 
 `--spec <file>` replaces the spec from `slop.toml` for one command.
 `--max-samples <n>`, `--max-steps <n>` and `--seed <n>` replace the `[quint]` values for one `check` or `trace`.
 Without a seed, `slop check` runs random samples on every core. With one it repeats the same samples on one core, so a violation it finds comes back in every run.
+`--invariant <name>` replaces the `invariant` of `slop.toml` for one `check` or `trace`. Its trace goes to `<spec name>.<invariant>.itf.json`, so it never replaces the trace of the manifest invariant. Pass the same flag to `slop trace --itf`: a trace does not say which invariant it violates.
 `slop` finds Quint in the `QUINT` variable, then in `node_modules/.bin`, then on `PATH`.
 
 ```sh

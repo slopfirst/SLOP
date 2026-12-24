@@ -435,7 +435,7 @@ pub fn run_check(
     let mut invariant = None;
     let mut resolved_settings = None;
     let result = (|| -> Result<()> {
-        let project = Project::load(config)?;
+        let project = args.project(config)?;
         invariant = Some(project.manifest.invariant.clone());
         let spec = project.spec(spec_override)?;
         spec_label = Some(generate::slash(&spec));
@@ -541,7 +541,7 @@ fn check_with_mode(
         Outcome::Violated => Err(Verdict {
             outcome: Outcome::Violated,
             message: format!(
-                "invariant `{invariant}` is violated on {}. Run `slop trace` to write the trace",
+                "invariant `{invariant}` is violated on {}. Run `slop trace` with the same spec and invariant to write the trace",
                 spec.display()
             ),
         }
@@ -600,15 +600,12 @@ pub fn run_trace(
     args: &RunArgs,
     out: Option<&Path>,
 ) -> Result<()> {
-    let project = Project::load(config)?;
+    let project = args.project(config)?;
     let spec = project.spec(spec_override)?;
     let quint = Quint::find(&project.root)?;
     let settings = args.settings(project.manifest.quint);
-    let out = match out {
-        Some(path) => Some(resolve_cli_out(&project.root, path)?),
-        None => None,
-    };
-    let _ = trace(&project, &quint, &spec, settings, out.as_deref())?;
+    let itf = trace_path(&project, &spec, args, out)?;
+    let _ = trace(&project, &quint, &spec, settings, Some(&itf))?;
     Ok(())
 }
 
@@ -679,6 +676,28 @@ pub fn trace(
             .into())
         }
     }
+}
+
+/// Where `slop trace` writes: `--out`, or the default path. A trace of `--invariant` gets
+/// its own file, so it never replaces or removes the trace of another invariant.
+pub(crate) fn trace_path(
+    project: &Project,
+    spec: &Path,
+    args: &RunArgs,
+    out: Option<&Path>,
+) -> Result<PathBuf> {
+    if let Some(path) = out {
+        return resolve_cli_out(&project.root, path);
+    }
+    let path = default_trace_path(project, spec)?;
+    let Some(invariant) = &args.invariant else {
+        return Ok(path);
+    };
+    // The invariant can be any Quint expression.
+    let name = invariant.replace(|c: char| !c.is_alphanumeric() && c != '_', "_");
+    Ok(path
+        .with_extension("")
+        .with_extension(format!("{name}.itf.json")))
 }
 
 /// `quint/traces/<system folder>/<spec stem>.itf.json`, so two systems never share a file.

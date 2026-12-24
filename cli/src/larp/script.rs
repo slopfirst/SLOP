@@ -76,14 +76,11 @@ pub fn run_trace(
     args: &RunArgs,
     out: Option<&Path>,
 ) -> Result<()> {
-    let project = Project::load(config)?;
+    let project = args.project(config)?;
     let spec = project.spec(spec_override)?;
     let quint = Quint::find(&project.root)?;
     let settings = args.settings(project.manifest.quint);
-    let resolved_out = match out {
-        Some(path) => Some(resolve_cli_out(&project.root, path)?),
-        None => None,
-    };
+    let itf = quint::trace_path(&project, &spec, args, out)?;
     let (ir, map_json) = match parse_spec(&project.root, &spec) {
         Ok(pair) => pair,
         Err(err) => {
@@ -93,11 +90,9 @@ pub fn run_trace(
         }
     };
 
-    if let Some(path) = &resolved_out {
-        let _ = path_for(path)?;
-    }
+    path_for(&itf)?;
 
-    let itf = quint::trace(&project, &quint, &spec, settings, resolved_out.as_deref())?;
+    let itf = quint::trace(&project, &quint, &spec, settings, Some(&itf))?;
     match write_parsed(&project, &spec, &itf, Some((ir, map_json))) {
         Ok(written) => written.report(),
         Err(err) => {
@@ -109,8 +104,13 @@ pub fn run_trace(
 
 /// Entry point for `slop trace --itf <ITF>`. Writes only the LARP script next
 /// to `<ITF>`, from the spec that produced it.
-pub fn run_itf(config: Option<&Path>, spec_override: Option<&Path>, itf: &Path) -> Result<()> {
-    let project = Project::load(config)?;
+pub fn run_itf(
+    config: Option<&Path>,
+    spec_override: Option<&Path>,
+    args: &RunArgs,
+    itf: &Path,
+) -> Result<()> {
+    let project = args.project(config)?;
     let spec = project.spec(spec_override)?;
     let root = project
         .root
@@ -518,30 +518,6 @@ fn module_output_fields(ir: &Value, module_name: &str) -> Vec<String> {
         }
     }
     Vec::new()
-}
-
-fn resolve_cli_out(root: &Path, path: &Path) -> Result<PathBuf> {
-    let raw = path.as_os_str();
-    ensure!(!raw.is_empty(), "--out path must not be empty");
-    let has_trailing_sep = raw
-        .to_string_lossy()
-        .ends_with(['/', std::path::MAIN_SEPARATOR]);
-    ensure!(
-        !has_trailing_sep && path.file_name().is_some(),
-        "--out {} must name a file, not a directory",
-        path.display()
-    );
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        env::current_dir()?.join(path)
-    };
-    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    Ok(abs
-        .strip_prefix(&canonical_root)
-        .or_else(|_| abs.strip_prefix(root))
-        .map(Path::to_path_buf)
-        .unwrap_or(abs))
 }
 
 fn parse_spec(root: &Path, spec: &Path) -> Result<(Value, Value)> {

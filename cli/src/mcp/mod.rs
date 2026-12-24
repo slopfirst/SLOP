@@ -330,6 +330,7 @@ impl Server {
             max_samples: p.max_samples,
             max_steps: p.max_steps,
             seed: None,
+            invariant: None,
         })
     }
 

@@ -79,6 +79,48 @@ fn check_uses_the_seed_of_the_flag_then_of_the_manifest() {
 }
 
 #[test]
+fn check_and_trace_take_the_invariant_of_the_flag() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    let project = tempfile::tempdir().unwrap();
+    copy_dir(Path::new(FIXTURE), project.path());
+    let spec = project.path().join("quint/thermostat/system_v2.qnt");
+    let source = fs::read_to_string(&spec).unwrap();
+    let source = source.replacen("  val safe = ", "  val cold = not(heat)\n  val safe = ", 1);
+    fs::write(&spec, source).unwrap();
+
+    for command in ["check", "trace"] {
+        let args = [command, "--json", "--invariant=cold"];
+        let out = slop(project.path(), &quint, &args);
+        let verdict: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(verdict["invariant"], "cold", "{verdict}");
+        assert_eq!(verdict["verdict"], "violated", "{verdict}");
+    }
+    let trace = "quint/traces/thermostat/system_v2.cold.itf.json";
+    let script = project
+        .path()
+        .join(trace.replace(".itf.json", ".larp.json"));
+    fs::remove_file(&script).unwrap();
+    let args = ["trace", "--invariant=cold", "--itf", trace];
+    let out = slop(project.path(), &quint, &args);
+    assert!(out.status.success(), "{}", text(&out));
+    let script: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&script).unwrap()).unwrap();
+    assert_eq!(script["invariant"], "cold");
+
+    // The run of another invariant keeps this trace, also when that one holds.
+    let out = slop(project.path(), &quint, &["trace", "--max-samples=10"]);
+    assert!(!out.status.success());
+    assert!(project.path().join(trace).is_file());
+
+    let out = slop(project.path(), &quint, &["check", "--max-samples=10"]);
+    assert!(text(&out).contains("invariant `safe` holds"));
+    let out = slop(project.path(), &quint, &["check", "--invariant="]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
 fn check_reports_missing_quint_with_install_hint() {
     let project = tempfile::tempdir().unwrap();
     copy_dir(Path::new(FIXTURE), project.path());
