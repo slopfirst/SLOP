@@ -1382,7 +1382,7 @@ fn record_call(
         return;
     }
     let args = input["args"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    for pair in args.chunks_exact(2) {
+    for pair in args.as_chunks::<2>().0 {
         let Some(field) = pair[0]["value"].as_str() else {
             continue;
         };

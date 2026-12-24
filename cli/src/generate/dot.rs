@@ -404,7 +404,7 @@ fn route_from_rec(
     manifest: &Manifest,
 ) -> Option<Route> {
     let mut fields: BTreeMap<&str, &JsonValue> = BTreeMap::new();
-    for pair in args.chunks_exact(2) {
+    for pair in args.as_chunks::<2>().0 {
         let name = pair[0].as_str().or_else(|| pair[0]["value"].as_str());
         if let Some(name) = name {
             fields.insert(name, &pair[1]);
