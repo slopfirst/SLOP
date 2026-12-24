@@ -969,6 +969,16 @@ impl<'a> Reader<'a> {
                 };
                 updates.retain(|(i, _)| *i != index);
                 updates.push((index, value));
+                // An update of every field reads nothing of the base. As a record
+                // literal it leaves no unused parameter in the generated code.
+                if updates.len() == self.records[r].fields.len() {
+                    updates.sort_by_key(|(i, _)| *i);
+                    let values = updates.into_iter().map(|(_, value)| value).collect();
+                    return Ok(Expr {
+                        ty,
+                        kind: Kind::Record(values),
+                    });
+                }
                 Ok(Expr {
                     ty,
                     kind: Kind::With(base, updates),

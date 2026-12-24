@@ -284,3 +284,39 @@ project = "firmware/heater"
     );
     assert!(check.status.success(), "{}", text(&check));
 }
+
+/// A spread that sets every field reads nothing of its base.
+#[test]
+fn gen_compiles_a_helper_that_replaces_every_field_of_its_parameter() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    let project = tempfile::tempdir().unwrap();
+    copy_dir(Path::new(FIXTURE), project.path());
+    let spec = project.path().join("quint/thermostat/heater_v2.qnt");
+    let source = fs::read_to_string(&spec)
+        .unwrap()
+        .replacen(
+            "  pure def step(",
+            "  pure def moved(s: State, m: Mode, t: int): State = { ...s, temp: t, mode: m }\n\n  pure def step(",
+            1,
+        )
+        .replacen(
+            "state: { mode: mode, temp: temp }",
+            "state: moved(s, mode, temp)",
+            1,
+        );
+    fs::write(&spec, source).unwrap();
+
+    let out = slop(project.path(), &quint, &["gen", "--node", "heater"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let logic_dir = project.path().join("firmware/heater/components/logic");
+    let logic_c = logic_dir.join("logic.c");
+    let obj_dir = tempfile::tempdir().unwrap();
+    compile(
+        std::slice::from_ref(&logic_c),
+        &logic_dir,
+        &obj_dir.path().join("logic.o"),
+        false,
+    );
+}
