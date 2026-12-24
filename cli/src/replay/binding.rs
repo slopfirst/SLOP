@@ -1477,6 +1477,21 @@ impl SystemIr {
         {
             picks.insert(name.to_string(), 1);
         }
+        // A `nondet` in a `val` or a `def` can run any number of times, and
+        // Quint may keep its pick or the one of the action: count it as two.
+        let mut hidden = BTreeSet::new();
+        match expr["kind"].as_str() {
+            Some("let") if opdef["qualifier"] != "action" => {
+                self.nondets(module, &opdef["expr"], &mut Vec::new(), &mut hidden);
+            }
+            Some("name" | "app") if one_of.is_empty() => {
+                self.nondets_of(module, used_name(expr), &mut Vec::new(), &mut hidden);
+            }
+            _ => {}
+        }
+        for name in hidden {
+            picks.insert(name, 2);
+        }
         for part in one_of {
             runs.or(self.runs(part, calls, within));
         }
@@ -1502,6 +1517,54 @@ impl SystemIr {
         runs
     }
 
+    /// Every name that a `nondet` in `expr` binds, also in the definitions it
+    /// uses. `seen`: definitions entered, to stop on recursion.
+    fn nondets(
+        &self,
+        module: &str,
+        expr: &Value,
+        seen: &mut Vec<usize>,
+        to: &mut BTreeSet<String>,
+    ) {
+        let opdef = &expr["opdef"];
+        if opdef["qualifier"] == "nondet"
+            && let Some(name) = opdef["name"].as_str()
+        {
+            to.insert(name.to_string());
+        }
+        if matches!(expr["kind"].as_str(), Some("name" | "app")) {
+            self.nondets_of(module, used_name(expr), seen, to);
+        }
+        for part in [&opdef["expr"], &expr["expr"]] {
+            if part.is_object() {
+                self.nondets(module, part, seen, to);
+            }
+        }
+        for arg in expr["args"].as_array().into_iter().flatten() {
+            self.nondets(module, arg, seen, to);
+        }
+    }
+
+    /// [`SystemIr::nondets`] of the definition `name`. For an import that
+    /// [`SystemIr::resolve`] does not follow: of every one with that name.
+    fn nondets_of(
+        &self,
+        module: &str,
+        name: &str,
+        seen: &mut Vec<usize>,
+        to: &mut BTreeSet<String>,
+    ) {
+        let short = name.rsplit("::").next().unwrap_or(name);
+        let found = self.resolve(module, name);
+        for ((_, own), index) in &self.own {
+            if found.map_or(own == short, |found| found == *index) && !seen.contains(index) {
+                seen.push(*index);
+                let def = &self.defs[*index];
+                self.nondets(&def.module, &def.body, seen, to);
+            }
+        }
+    }
+
     /// The parts of `expr` that can hold an action: those that all run in one
     /// step, and those of which one runs. An action that `expr` names is one
     /// of them.
@@ -1523,7 +1586,13 @@ impl SystemIr {
             _ => "",
         };
         match name {
-            "actionAny" | "ite" | "matchVariant" => (Vec::new(), args),
+            "actionAny" => (Vec::new(), args),
+            // The condition always runs, then one branch.
+            "ite" | "matchVariant" => {
+                let mut args: Vec<Part> = args;
+                let branches = args.split_off(args.len().min(1));
+                (args, branches)
+            }
             // These make one step after the other.
             "then" | "reps" | "expect" | "fail" => (Vec::new(), args),
             name => (args, self.actions_named(module, name)),

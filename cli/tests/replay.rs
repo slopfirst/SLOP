@@ -912,6 +912,85 @@ fn replay_host_gives_no_verdict_on_a_pick_that_the_step_binds_twice() {
     }
 }
 
+/// A `nondet` in a `def`, a `val` or an `if` condition runs in the same step
+/// as the pick of the action. The trace keeps one pick of the name, so replay
+/// would read `p` as 900 where the spec has 1, or the reverse. Node v2 turns
+/// `On` only on a value that the run never gave it.
+#[test]
+fn replay_host_gives_no_verdict_on_a_pick_that_a_def_a_val_or_a_condition_binds_too() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    let one = "{ nondet p = Set(1).oneOf()\n p";
+    let step = |a: &str, b: &str| {
+        format!("node' = N::step(node, {{ now_ms: now_ms + 100, a: {a}, b: {b} }}).state")
+    };
+    let pick = |body: &str| format!("{{ nondet p = Set(900).oneOf()\n {body} }}");
+    let tick = |parts: &str| format!("all {{ now_ms' = now_ms + 100, {parts} }}");
+    for (what, defs, action, on) in [
+        (
+            "a def that gives an input",
+            format!("def low(k: int): bool = {one} > k }}"),
+            pick(&tick(&step("p", "low(450)"))),
+            "i.b",
+        ),
+        (
+            "a val that gives an input",
+            format!("val low = {one} > 450 }}"),
+            pick(&tick(&step("p", "low"))),
+            "i.b",
+        ),
+        (
+            "a val beside the call",
+            format!("val low = {one} < 450 }}"),
+            tick(&format!("low, {}", pick(&step("p", "true")))),
+            "i.a < 450",
+        ),
+        (
+            "a condition around the call",
+            String::new(),
+            format!(
+                "if ({one} < 450 }}) {} else {}",
+                pick(&tick(&step("p - 901", "true"))),
+                pick(&tick(&step("p - 902", "true")))
+            ),
+            "i.a == -2",
+        ),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        copy_dir(Path::new(GUARD), project.path());
+        let dir = project.path().join("quint/guard");
+        for (v, mode) in [("v1", "Off"), ("v2", &*format!("if ({on}) On else Off"))] {
+            let node = format!(
+                "module guard {{\n  type Mode = Off | On\n  type State = {{ mode: Mode }}\n  \
+                 type Input = {{ now_ms: int, a: int, b: bool }}\n  type Output = {{ lamp: bool }}\n  \
+                 pure val init: State = {{ mode: Off }}\n  \
+                 pure def step(s: State, i: Input): {{ state: State, out: Output }} = {{\n    \
+                 {{ state: {{ mode: {mode} }}, out: {{ lamp: false }} }}\n  }}\n}}\n"
+            );
+            fs::write(dir.join(format!("guard_{v}.qnt")), node).unwrap();
+            let system = format!(
+                "module system {{\n  import guard as N from \"./guard_{v}\"\n  var now_ms: int\n  \
+                 var node: N::State\n  action init = all {{ now_ms' = 0, node' = N::init }}\n  \
+                 {defs}\n  action tick = {action}\n  action step = tick\n  \
+                 val safe = now_ms <= 300\n}}\n"
+            );
+            fs::write(dir.join(format!("system_{v}.qnt")), system).unwrap();
+        }
+        let [v1, v2] = ["quint/guard/system_v1.qnt", "quint/guard/system_v2.qnt"];
+        let out = slop(project.path(), &quint, &["trace", "--spec", v1]);
+        assert!(out.status.success(), "{what}: {}", text(&out));
+        let trace = project.path().join("quint/traces/guard/system_v1.itf.json");
+        let out = replay(project.path(), &quint, &trace, "guard", v2);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(3), "{what}: {log}");
+        assert!(log.contains("`nondet p` more than once"), "{what}: {log}");
+    }
+}
+
 /// Edits a spec of a project copy. Every text to replace must be there.
 fn rewrite(project: &Path, spec: &str, edits: &[(&str, &str)]) {
     let path = project.join(spec);
