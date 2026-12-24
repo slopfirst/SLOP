@@ -152,7 +152,7 @@ project = "firmware/bench"
 [quint]                      # optional
 max_samples = 10000          # quint run --max-samples, default 10000
 max_steps = 100              # quint run --max-steps, default 100
-seed = 1                     # quint run --seed, default 1
+# seed = 7                   # quint run --seed. Default: random for `slop check`, 1 for `slop trace`
 
 [prove]                      # optional: defaults for `slop prove` (Lean/Veil, beta)
 spec = "quint/tank_pump/controller_proof_v2.qnt"
@@ -340,6 +340,7 @@ Use `cargo run -p slop -- <command>`, or install the binary with `cargo install 
 `--config <file>` reads another manifest.
 `--spec <file>` replaces the spec from `slop.toml` for one command.
 `--max-samples <n>`, `--max-steps <n>` and `--seed <n>` replace the `[quint]` values for one `check` or `trace`.
+Without a seed, `slop check` runs random samples on every core. With one it repeats the same samples on one core, so a violation it finds comes back in every run.
 `slop` finds Quint in the `QUINT` variable, then in `node_modules/.bin`, then on `PATH`.
 
 ```sh

@@ -226,7 +226,7 @@ pub struct RunArgs {
     /// Steps per run. Cover every timeout in the spec [default: quint.max_steps in slop.toml, else 100]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub max_steps: Option<u32>,
-    /// Random seed for simulation [default: quint.seed in slop.toml, else 1]
+    /// Seed for simulation. A fixed seed runs on one core [default: quint.seed in slop.toml, else random for `check` and 1 for `trace`]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
     pub seed: Option<u64>,
 }
@@ -236,7 +236,7 @@ impl RunArgs {
         QuintSettings {
             max_samples: self.max_samples.unwrap_or(base.max_samples),
             max_steps: self.max_steps.unwrap_or(base.max_steps),
-            seed: self.seed.unwrap_or(base.seed),
+            seed: self.seed.or(base.seed),
         }
     }
 }

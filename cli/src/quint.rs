@@ -21,6 +21,8 @@ use crate::json_out::JsonVerdict;
 const BIN: &str = if cfg!(windows) { "quint.cmd" } else { "quint" };
 const INSTALL_HINT: &str = "Run `pnpm install` at the repo root, or set QUINT to the quint binary";
 pub const TRACE_DIR: &str = "quint/traces";
+/// Seed of `slop trace` when nothing sets one: the same spec always gives the same trace.
+const TRACE_SEED: u64 = 1;
 
 static QUIET_STDOUT: AtomicBool = AtomicBool::new(false);
 
@@ -440,9 +442,7 @@ pub fn run_check(
         let quint = Quint::find(&project.root)?.with_quiet_stdout(json);
         let settings = args.settings(project.manifest.quint);
         resolved_settings = Some(settings);
-        check_with_mode(
-            &project, &quint, &spec, settings, args.seed, exhaustive, verbose,
-        )
+        check_with_mode(&project, &quint, &spec, settings, exhaustive, verbose)
     })();
     if json {
         let mode = if exhaustive { "exhaustive" } else { "simulate" };
@@ -478,10 +478,9 @@ pub fn check(
     quint: &Quint,
     spec: &Path,
     settings: QuintSettings,
-    seed: Option<u64>,
     verbose: bool,
 ) -> Result<()> {
-    check_with_mode(project, quint, spec, settings, seed, false, verbose)
+    check_with_mode(project, quint, spec, settings, false, verbose)
 }
 
 fn check_with_mode(
@@ -489,7 +488,6 @@ fn check_with_mode(
     quint: &Quint,
     spec: &Path,
     settings: QuintSettings,
-    seed: Option<u64>,
     exhaustive: bool,
     verbose: bool,
 ) -> Result<()> {
@@ -516,7 +514,7 @@ fn check_with_mode(
     } else {
         let options = SimulateOptions {
             settings,
-            seed,
+            seed: settings.seed,
             mbt: false,
             verbose,
         };
@@ -624,6 +622,7 @@ pub fn trace(
     out: Option<&Path>,
 ) -> Result<PathBuf> {
     let invariant = &project.manifest.invariant;
+    let seed = settings.seed.unwrap_or(TRACE_SEED);
     let itf = match out {
         Some(path) => {
             validate_out_path(path)?;
@@ -643,7 +642,7 @@ pub fn trace(
     let raw_itf = scratch.path().join("trace.itf.json");
     let options = SimulateOptions {
         settings,
-        seed: Some(settings.seed),
+        seed: Some(seed),
         mbt: true,
         verbose: false,
     };
@@ -660,8 +659,7 @@ pub fn trace(
             fs::write(&itf_abs, normalized)
                 .with_context(|| format!("cannot write {}", itf.display()))?;
             eprintln!(
-                "slop: invariant `{invariant}` is violated (seed {}). Trace written to {}",
-                settings.seed,
+                "slop: invariant `{invariant}` is violated (seed {seed}). Trace written to {}",
                 itf.display()
             );
             Ok(itf)
@@ -671,12 +669,11 @@ pub fn trace(
             Err(Verdict {
                 outcome: Outcome::Holds,
                 message: format!(
-                    "no violation of `{invariant}` found on {} in {} runs of up to {} steps (seed {}), so no trace was written. \
+                    "no violation of `{invariant}` found on {} in {} runs of up to {} steps (seed {seed}), so no trace was written. \
                      Raise --max-samples or --max-steps if the spec should fail",
                     spec.display(),
                     settings.max_samples,
-                    settings.max_steps,
-                    settings.seed
+                    settings.max_steps
                 ),
             }
             .into())
