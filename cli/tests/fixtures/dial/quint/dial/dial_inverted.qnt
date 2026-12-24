@@ -1,6 +1,5 @@
 // Door dial logic, inverted: a wrong fix that opens on any code but the right one.
-// The system spec gives `code` from a `val` on the next lock state, so
-// replay cannot read it from the trace. The true code is always 7, a value
+// The system spec passes `code` through a set, so replay does not know it. The true code is always 7, a value
 // that replay never tries for an unknown int.
 module dial {
   type Mode = Locked | Open

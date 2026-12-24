@@ -23,8 +23,8 @@ module system {
     val t = now_ms + TICK_MS
     val next_room = R::step(room, { heat: heat }).state
     val reading = if (sensor_ok) next_room.temp else BROKEN_READING
-    // `reading` is a `val`, not in the trace. Replay reads the input `temp`
-    // from the heater state field `temp`, which stores every reading.
+    // `reading` is a `val`, not in the trace. Replay computes it from the
+    // variables before the tick.
     val r = H::step(heater, { now_ms: t, has_temp: true, temp: reading })
     all {
       now_ms' = t, room' = next_room, sensor_ok' = sensor_ok,

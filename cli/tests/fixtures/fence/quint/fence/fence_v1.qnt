@@ -1,6 +1,6 @@
 // Geofence logic, v1: it notes a breach but never commands the return.
 // The system spec gives `breach` from a `val` built on the next drone
-// state, so replay cannot read it from the trace.
+// state. It is not in the trace: replay computes it.
 module fence {
   type Mode = Hold | Home
   type State = { mode: Mode }

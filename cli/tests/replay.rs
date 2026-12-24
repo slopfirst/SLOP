@@ -553,6 +553,15 @@ fn replay_host_never_guesses_an_input_that_decides_the_verdict() {
             "{ state: { mode: mode, n: 0 }",
         );
     fs::write(&heater, source).unwrap();
+    // The reading goes through a set, which replay does not compute.
+    rewrite(
+        project.path(),
+        "quint/thermostat/system_v2.qnt",
+        &[(
+            "temp: reading }",
+            "temp: Set(reading).fold(0, (_, x) => x) }",
+        )],
+    );
     let trace = ok_trace(project.path(), &quint);
 
     let out = replay(
@@ -705,12 +714,15 @@ fn replay_host_names_a_sum_type_input_it_cannot_bind_and_exits_3() {
     );
     assert!(out.status.success(), "{}", text(&out));
     let trace = project.path().join("quint/traces/guard/system_v1.itf.json");
-    // `cmd` is now an expression: neither a variable nor a pick.
-    let system = project.path().join("quint/guard/system_v2.qnt");
-    let source = fs::read_to_string(&system)
-        .unwrap()
-        .replace("cmd: cmd }", "cmd: if (t > 0) cmd else G::Halt }");
-    fs::write(&system, source).unwrap();
+    // `cmd` now depends on a set, which replay does not compute.
+    rewrite(
+        project.path(),
+        "quint/guard/system_v2.qnt",
+        &[(
+            "cmd: cmd }",
+            "cmd: if (Set(t).contains(t)) cmd else G::Halt }",
+        )],
+    );
 
     let out = replay(
         project.path(),
@@ -900,12 +912,394 @@ fn replay_host_gives_no_verdict_on_a_pick_that_the_step_binds_twice() {
     }
 }
 
+/// A `nondet` in a `def`, a `val` or an `if` condition runs in the same step
+/// as the pick of the action. The trace keeps one pick of the name, so replay
+/// would read `p` as 900 where the spec has 1, or the reverse. Node v2 turns
+/// `On` only on a value that the run never gave it.
+#[test]
+fn replay_host_gives_no_verdict_on_a_pick_that_a_def_a_val_or_a_condition_binds_too() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    let one = "{ nondet p = Set(1).oneOf()\n p";
+    let step = |a: &str, b: &str| {
+        format!("node' = N::step(node, {{ now_ms: now_ms + 100, a: {a}, b: {b} }}).state")
+    };
+    let pick = |body: &str| format!("{{ nondet p = Set(900).oneOf()\n {body} }}");
+    let tick = |parts: &str| format!("all {{ now_ms' = now_ms + 100, {parts} }}");
+    for (what, defs, action, on) in [
+        (
+            "a def that gives an input",
+            format!("def low(k: int): bool = {one} > k }}"),
+            pick(&tick(&step("p", "low(450)"))),
+            "i.b",
+        ),
+        (
+            "a val that gives an input",
+            format!("val low = {one} > 450 }}"),
+            pick(&tick(&step("p", "low"))),
+            "i.b",
+        ),
+        (
+            "a val beside the call",
+            format!("val low = {one} < 450 }}"),
+            tick(&format!("low, {}", pick(&step("p", "true")))),
+            "i.a < 450",
+        ),
+        (
+            "a condition around the call",
+            String::new(),
+            format!(
+                "if ({one} < 450 }}) {} else {}",
+                pick(&tick(&step("p - 901", "true"))),
+                pick(&tick(&step("p - 902", "true")))
+            ),
+            "i.a == -2",
+        ),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        copy_dir(Path::new(GUARD), project.path());
+        let dir = project.path().join("quint/guard");
+        for (v, mode) in [("v1", "Off"), ("v2", &*format!("if ({on}) On else Off"))] {
+            let node = format!(
+                "module guard {{\n  type Mode = Off | On\n  type State = {{ mode: Mode }}\n  \
+                 type Input = {{ now_ms: int, a: int, b: bool }}\n  type Output = {{ lamp: bool }}\n  \
+                 pure val init: State = {{ mode: Off }}\n  \
+                 pure def step(s: State, i: Input): {{ state: State, out: Output }} = {{\n    \
+                 {{ state: {{ mode: {mode} }}, out: {{ lamp: false }} }}\n  }}\n}}\n"
+            );
+            fs::write(dir.join(format!("guard_{v}.qnt")), node).unwrap();
+            let system = format!(
+                "module system {{\n  import guard as N from \"./guard_{v}\"\n  var now_ms: int\n  \
+                 var node: N::State\n  action init = all {{ now_ms' = 0, node' = N::init }}\n  \
+                 {defs}\n  action tick = {action}\n  action step = tick\n  \
+                 val safe = now_ms <= 300\n}}\n"
+            );
+            fs::write(dir.join(format!("system_{v}.qnt")), system).unwrap();
+        }
+        let [v1, v2] = ["quint/guard/system_v1.qnt", "quint/guard/system_v2.qnt"];
+        let out = slop(project.path(), &quint, &["trace", "--spec", v1]);
+        assert!(out.status.success(), "{what}: {}", text(&out));
+        let trace = project.path().join("quint/traces/guard/system_v1.itf.json");
+        let out = replay(project.path(), &quint, &trace, "guard", v2);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(3), "{what}: {log}");
+        assert!(log.contains("`nondet p` more than once"), "{what}: {log}");
+    }
+}
+
+/// Edits a spec of a project copy. Every text to replace must be there.
+fn rewrite(project: &Path, spec: &str, edits: &[(&str, &str)]) {
+    let path = project.join(spec);
+    let mut source = fs::read_to_string(&path).unwrap();
+    for (from, to) in edits {
+        assert!(source.contains(from), "{spec} has no `{from}`");
+        source = source.replace(from, to);
+    }
+    fs::write(&path, source).unwrap();
+}
+
+const FENCE_V1: &str = "quint/fence/system_v1.qnt";
+const FENCE_V2: &str = "quint/fence/system_v2.qnt";
+/// The fence step of both system specs, and its input `breach`.
+const FENCE_STEP: &str = "F::step(fence, { now_ms: t, breach: outside and not(home) })";
+const BREACH: &str = "breach: outside and not(home) }";
+
+/// The fence project with edits in each system spec, and the trace of v1.
+fn fence_trace(
+    quint: &Path,
+    v1: &[(&str, &str)],
+    v2: &[(&str, &str)],
+) -> (tempfile::TempDir, std::path::PathBuf) {
+    let project = tempfile::tempdir().unwrap();
+    copy_dir(Path::new(FENCE), project.path());
+    rewrite(project.path(), FENCE_V1, v1);
+    rewrite(project.path(), FENCE_V2, v2);
+    let out = slop(project.path(), quint, &["trace", "--spec", FENCE_V1]);
+    assert!(out.status.success(), "{}", text(&out));
+    let trace = project.path().join("quint/traces/fence/system_v1.itf.json");
+    (project, trace)
+}
+
+/// Asserts that v1 follows its own counterexample to the end (exit 1) and
+/// that v2 leaves it at the first breach (exit 0).
+fn assert_fence_verdicts(v1: &[(&str, &str)], v2: &[(&str, &str)]) {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    let (project, trace) = fence_trace(&quint, v1, v2);
+    let v1 = replay(project.path(), &quint, &trace, "fence", FENCE_V1);
+    let log = text(&v1);
+    assert_eq!(v1.status.code(), Some(1), "{log}");
+    assert!(log.contains("the logic reproduces the violation"), "{log}");
+    let v2 = replay(project.path(), &quint, &trace, "fence", FENCE_V2);
+    let log = text(&v2);
+    assert_eq!(v2.status.code(), Some(0), "{log}");
+    assert!(log.contains("home: trace false, logic true"), "{log}");
+    assert!(log.contains("PASS: the logic leaves"), "{log}");
+}
+
 /// Issue 109, the shape of the ArduPilot fence audit: the trace action `step`
 /// only names `tick`, and the fence input `breach` is built from a `val` on
-/// the next drone state. Replay cannot read `breach` from the trace, so it
-/// gives no verdict (exit 3), never a FAIL that blames the generator.
+/// the next drone state, which the `step` of the drone module gives.
 #[test]
-fn replay_host_gives_no_verdict_when_an_input_comes_from_a_val() {
+fn replay_host_computes_an_input_that_comes_from_a_val() {
+    assert_fence_verdicts(&[], &[]);
+}
+
+/// v1 passes a field of a record that a `val` updates. v2 passes an `if`
+/// with a helper call.
+#[test]
+fn replay_host_computes_a_record_field_an_if_and_a_helper_call() {
+    assert_fence_verdicts(
+        &[
+            (
+                "    val r = F::step",
+                "    val none = { far: false, pos: d.pos }\n    \
+                 val view = { ...none, far: outside and not(home) }\n    val r = F::step",
+            ),
+            (BREACH, "breach: view.far }"),
+        ],
+        &[
+            (
+                "  var now_ms: int",
+                "  pure def beyond(pos: int, limit: int): bool = pos > limit\n  var now_ms: int",
+            ),
+            (
+                BREACH,
+                "breach: if (home) false else beyond(d.pos, LIMIT) }",
+            ),
+        ],
+    );
+}
+
+/// v1 builds the whole input record in a `val`, v2 in a helper whose
+/// parameter `far` is an expression of the action.
+#[test]
+fn replay_host_computes_an_input_record_built_outside_the_call() {
+    assert_fence_verdicts(
+        &[(
+            "val r = F::step(fence, { now_ms: t, breach: outside and not(home) })",
+            "val seen = { now_ms: t, breach: outside and not(home) }\n    \
+             val r = F::step(fence, seen)",
+        )],
+        &[
+            (
+                "  var now_ms: int",
+                "  pure def sense(time: int, pos: int, far: bool): F::Input =\n    \
+                 { now_ms: time, breach: pos > LIMIT and far }\n  var now_ms: int",
+            ),
+            (FENCE_STEP, "F::step(fence, sense(t, d.pos, not(home)))"),
+        ],
+    );
+}
+
+/// Two actions share one action that calls `step`. The trace names the
+/// outer ones, so `drift` has the value that each of them passes.
+#[test]
+fn replay_host_follows_an_action_that_two_actions_share() {
+    let shared = [
+        (
+            "  action tick = {\n    nondet drift = 0.to(2).oneOf()\n",
+            "  action tick = { nondet push = 0.to(1).oneOf() fly(push) }\n  \
+             action gust = fly(2)\n  action fly(drift: int): bool = {\n",
+        ),
+        ("action step = tick", "action step = any { tick, gust }"),
+    ];
+    assert_fence_verdicts(&shared, &shared);
+}
+
+/// The guard inputs are sum types: `door` comes through a `val` and a
+/// `match`, `cmd` through a `val` and an `if`.
+#[test]
+fn replay_host_computes_sum_type_inputs() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    let project = tempfile::tempdir().unwrap();
+    copy_dir(Path::new(GUARD), project.path());
+    let (v1, v2) = ("quint/guard/system_v1.qnt", "quint/guard/system_v2.qnt");
+    for spec in [v1, v2] {
+        rewrite(
+            project.path(),
+            spec,
+            &[(
+                "    val r = G::step(guard, { now_ms: t, door: door, cmd: cmd })",
+                "    val seen = match door { | Open => G::Open | Closed => G::Closed }\n    \
+                 val order = if (now_ms >= 0) cmd else G::Halt\n    \
+                 val r = G::step(guard, { now_ms: t, door: seen, cmd: order })",
+            )],
+        );
+    }
+    let out = slop(project.path(), &quint, &["trace", "--spec", v1]);
+    assert!(out.status.success(), "{}", text(&out));
+    let trace = project.path().join("quint/traces/guard/system_v1.itf.json");
+    for (spec, code, verdict) in [(v1, 1, "reproduces the violation"), (v2, 0, "PASS")] {
+        let out = replay(project.path(), &quint, &trace, "guard", spec);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(code), "{spec}: {log}");
+        assert!(log.contains(verdict), "{spec}: {log}");
+    }
+}
+
+/// Each edit gives v2 a `breach` that replay does not know, and v2 decides
+/// on `breach`. Replay says why and gives no verdict. The trace is of v1.
+#[test]
+fn replay_host_gives_no_verdict_on_an_input_it_cannot_compute() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    let (project, trace) = fence_trace(&quint, &[], &[]);
+    let v2 = fs::read_to_string(project.path().join(FENCE_V2)).unwrap();
+    let step = format!("val r = {FENCE_STEP}");
+    let two = format!("val probe = F::step(fence, {{ now_ms: t, breach: false }})\n    {step}");
+    let a_set = [(BREACH, "breach: Set(d.pos).exists(p => p > LIMIT) }")];
+    let a_pick_of_v2 = [
+        (
+            "    val t =",
+            "    nondet wind = 0.to(1).oneOf()\n    val t =",
+        ),
+        (BREACH, "breach: d.pos + wind > LIMIT }"),
+    ];
+    let an_overflow = [(BREACH, "breach: t * 9223372036854775807 > LIMIT }")];
+    let two_calls = [(step.as_str(), two.as_str())];
+    // A second call in a part that replay does not compute.
+    let call = "F::step(fence, { now_ms: t, breach: far }).out.home";
+    let branch = format!(
+        "val far = false\n    val probe = if (Set(1).contains(1)) {call} else false\n    {step}"
+    );
+    let local = format!("def ask(far) = {call}\n    val probe = ask(false)\n    {step}");
+    let in_a_branch = [(step.as_str(), branch.as_str())];
+    let in_an_operator = [(step.as_str(), local.as_str())];
+    // The visible call passes a literal, the other one hides in an import.
+    fs::write(
+        project.path().join("quint/fence/probe.qnt"),
+        "module probe {\n  import fence as F from \"./fence_v2\"\n  \
+         pure def ask(s: F::State, t: int): bool =\n    \
+         F::step(s, { now_ms: t, breach: false }).out.home\n}\n",
+    )
+    .unwrap();
+    let named = format!("val probe = ask(fence, t)\n    {step}");
+    let in_an_import = [
+        (
+            "  import drone as D",
+            "  import probe.ask from \"./probe\"\n  import drone as D",
+        ),
+        (step.as_str(), named.as_str()),
+        (BREACH, "breach: true }"),
+    ];
+    for (edits, why) in [
+        (&a_set[..], "`exists`"),
+        (&a_pick_of_v2, "`wind`"),
+        (&an_overflow, "64 bits"),
+        (&two_calls, "more than once"),
+        (&in_a_branch, "can call `step` too"),
+        (&in_an_operator, "can call `step` too"),
+        (&in_an_import, "can call `step` too"),
+    ] {
+        fs::write(project.path().join(FENCE_V2), &v2).unwrap();
+        rewrite(project.path(), FENCE_V2, edits);
+        let out = replay(project.path(), &quint, &trace, "fence", FENCE_V2);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(3), "{why}: {log}");
+        assert!(!log.contains("generator"), "{why}: {log}");
+        // It names the input and the action, and says how to make it readable.
+        for part in ["breach in action `step`", why, "Set(expr).oneOf()"] {
+            assert!(log.contains(part), "no `{part}` in {log}");
+        }
+    }
+}
+
+/// The trace names `tick` for a step that also runs `look`. That `look` picks
+/// a `drift` too, which is the pick in the trace, or calls the `step` of the
+/// fence with another input. Replay gives no verdict: not on the counterexample
+/// of v1, where the wrong input would blame the generator, and not on v2.
+#[test]
+fn replay_host_gives_no_verdict_when_a_step_runs_an_action_beside_the_named_one() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    for look in [
+        "nondet drift = Set(7).oneOf() drift == 7",
+        "F::step(fence, { now_ms: now_ms, breach: false }).out.home == false",
+    ] {
+        let step =
+            format!("action look = {{ {look} }}\n  action step = any {{ all {{ tick, look }} }}");
+        let edit = [("action step = tick", step.as_str())];
+        let (project, trace) = fence_trace(&quint, &edit, &edit);
+        for spec in [FENCE_V1, FENCE_V2] {
+            let out = replay(project.path(), &quint, &trace, "fence", spec);
+            let log = text(&out);
+            assert_eq!(out.status.code(), Some(3), "{spec}: {log}");
+            assert!(log.contains("action `tick`"), "{spec}: {log}");
+        }
+    }
+}
+
+/// The input that a spec computes is what that spec passes, not what the
+/// trace's own spec passed. Here the edited spec has a lower limit, so it
+/// sees a breach that the run never had. With the fixed logic that would read
+/// as a PASS that the logic did not earn: no verdict, also when the fix gives
+/// the input a new name. With the logic of v1, which followed the trace on its
+/// true inputs, the node is not involved.
+#[test]
+fn replay_host_does_not_judge_a_node_on_inputs_that_the_trace_never_had() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    let lower = ("pure val LIMIT = 3", "pure val LIMIT = 1");
+    let (project, trace) = fence_trace(&quint, &[], &[lower]);
+    let out = replay(project.path(), &quint, &trace, "fence", FENCE_V2);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(3), "{log}");
+    assert!(log.contains("input `breach`"), "{log}");
+    assert!(!log.contains("PASS"), "{log}");
+
+    let logic = "quint/fence/fence_v2.qnt";
+    let renamed = [("breach: bool", "far: bool"), ("i.breach", "i.far")];
+    rewrite(project.path(), logic, &renamed);
+    rewrite(project.path(), FENCE_V2, &[("breach: ", "far: ")]);
+    let out = replay(project.path(), &quint, &trace, "fence", FENCE_V2);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(3), "{log}");
+    assert!(log.contains("does not pass this input"), "{log}");
+    rewrite(project.path(), FENCE_V2, &[("far: ", "breach: ")]);
+
+    rewrite(
+        project.path(),
+        FENCE_V2,
+        &[("./fence_v2\"", "./fence_v1\"")],
+    );
+    let out = replay(project.path(), &quint, &trace, "fence", FENCE_V2);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{log}");
+    assert!(log.contains("NOT INVOLVED"), "{log}");
+}
+
+/// A run of the fence v2 that holds the invariant, replayed on a spec with
+/// the same logic and a lower limit. That spec computes breaches that the run
+/// never had. The logic is the one that made the trace, so it is no FAIL. A
+/// trace that does not name its spec cannot show that: no verdict.
+#[test]
+fn replay_host_does_not_fail_a_trace_on_inputs_that_it_never_had() {
     let Some(quint) = require_quint() else {
         return;
     };
@@ -914,23 +1308,98 @@ fn replay_host_gives_no_verdict_when_an_input_comes_from_a_val() {
     }
     let project = tempfile::tempdir().unwrap();
     copy_dir(Path::new(FENCE), project.path());
-    let out = slop(
-        project.path(),
-        &quint,
-        &["trace", "--spec", "quint/fence/system_v1.qnt"],
+    let trace = project.path().join("ok.itf.json");
+    let run = Command::new(&quint)
+        .args(["run", FENCE_V2, "--invariant=safe", "--max-steps=10"])
+        .args(["--max-samples=1", "--seed=1", "--mbt"])
+        .arg("--out-itf=ok.itf.json")
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
     );
-    assert!(out.status.success(), "{}", text(&out));
-    let trace = project.path().join("quint/traces/fence/system_v1.itf.json");
-    for spec in ["quint/fence/system_v1.qnt", "quint/fence/system_v2.qnt"] {
+    let lower = "quint/fence/system_low.qnt";
+    fs::copy(project.path().join(FENCE_V2), project.path().join(lower)).unwrap();
+    rewrite(
+        project.path(),
+        lower,
+        &[("pure val LIMIT = 3", "pure val LIMIT = 0")],
+    );
+
+    for spec in [FENCE_V2, lower] {
         let out = replay(project.path(), &quint, &trace, "fence", spec);
         let log = text(&out);
-        assert_eq!(out.status.code(), Some(3), "{spec}: {log}");
-        assert!(log.contains("node `fence`"), "{spec}: {log}");
-        assert!(log.contains("breach"), "{spec}: {log}");
-        assert!(log.contains("action `step`"), "{spec}: {log}");
-        assert!(!log.contains("generator"), "{spec}: {log}");
-        // It says how to make the input readable.
-        assert!(log.contains("Set(expr).oneOf()"), "{spec}: {log}");
+        assert_eq!(out.status.code(), Some(0), "{spec}: {log}");
+        assert!(log.contains("matches all 10 steps"), "{spec}: {log}");
+    }
+
+    let mut itf: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&trace).unwrap()).unwrap();
+    itf["#meta"].as_object_mut().unwrap().remove("source");
+    fs::write(&trace, itf.to_string()).unwrap();
+    let out = replay(project.path(), &quint, &trace, "fence", lower);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(3), "{log}");
+    assert!(log.contains("#meta.source"), "{log}");
+}
+
+/// v1 always passes the guard an open door, and ignores it. v2 stops the blade
+/// on an open door, but its spec passes another one: a constant, a computed
+/// value or a variable. On a closed door v2 follows every step of v1, with a
+/// violation or without. On the door that the run had it would not: no verdict.
+#[test]
+fn replay_host_gives_no_verdict_when_v2_passes_another_value_than_the_run() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    let (v1, v2) = ("quint/guard/system_v1.qnt", "quint/guard/system_v2.qnt");
+    let project = tempfile::tempdir().unwrap();
+    copy_dir(Path::new(GUARD), project.path());
+    let fixed = fs::read_to_string(project.path().join(v2)).unwrap();
+    rewrite(
+        project.path(),
+        v1,
+        &[("door: door, cmd", "door: G::Open, cmd")],
+    );
+    let out = slop(project.path(), &quint, &["trace", "--spec", v1]);
+    assert!(out.status.success(), "{}", text(&out));
+    let run = Command::new(&quint)
+        .args(["run", v1, "--invariant=true", "--max-steps=5"])
+        .args(["--max-samples=1", "--seed=1", "--mbt"])
+        .arg("--out-itf=ok.itf.json")
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for door in [
+        "door: G::Closed, cmd",
+        "door: if (now_ms < 0) G::Open else G::Closed, cmd",
+        "door: door, cmd",
+    ] {
+        fs::write(project.path().join(v2), &fixed).unwrap();
+        rewrite(project.path(), v2, &[("door: door, cmd", door)]);
+        for trace in ["quint/traces/guard/system_v1.itf.json", "ok.itf.json"] {
+            let out = replay(
+                project.path(),
+                &quint,
+                &project.path().join(trace),
+                "guard",
+                v2,
+            );
+            let log = text(&out);
+            assert_eq!(out.status.code(), Some(3), "{door}, {trace}: {log}");
+            assert!(log.contains("input `door`"), "{door}, {trace}: {log}");
+        }
     }
 }
 

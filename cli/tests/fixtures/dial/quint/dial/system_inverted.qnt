@@ -1,6 +1,6 @@
 // System: door dial inverted and the lock. Time moves in 100 ms ticks.
-// The dial input `code` is a field of `k`, the next lock state from
-// another module's step: replay cannot bind it (issue 109).
+// The dial input `code` goes through a set, which replay does not
+// compute: replay cannot bind it.
 module system {
   import dial as Dl from "./dial_inverted"
   import lock as L from "./lock"
@@ -19,7 +19,7 @@ module system {
   action tick = {
     val t = now_ms + TICK_MS
     val k = L::step(lock, { open: open }).state
-    val r = Dl::step(dial, { now_ms: t, code: k.code })
+    val r = Dl::step(dial, { now_ms: t, code: Set(k.code).fold(0, (_, c) => c) })
     all { now_ms' = t, dial' = r.state, open' = r.out.open, lock' = k }
   }
 
