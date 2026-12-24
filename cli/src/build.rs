@@ -44,7 +44,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::config::{Lang, Project, Target};
+use crate::config::{Lang, Project, Target, need_target};
 use crate::exit::{self, Code};
 use crate::proc;
 
@@ -538,7 +538,7 @@ pub fn board(project: &Project, name: &str) -> Result<Board> {
         };
         return Ok(Board {
             name: name.to_string(),
-            target: bench.target,
+            target: need_target(name, bench.target)?,
             project: bench.project.clone(),
         });
     }
@@ -560,7 +560,7 @@ pub fn board(project: &Project, name: &str) -> Result<Board> {
     }
     Ok(Board {
         name: name.to_string(),
-        target: node.target,
+        target: need_target(name, node.target)?,
         project: node.project.clone(),
     })
 }
@@ -1420,6 +1420,18 @@ project = "firmware/bench"
             err.contains("Boards: controller, tank, cistern, bench"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn refuses_a_board_without_a_target() {
+        let toml = SLOP_TOML
+            .replace("target = \"esp32s3\"\n", "")
+            .replace("target = \"esp32c3\"\n", "");
+        for name in ["tank", "bench"] {
+            let err = board(&project(&toml), name).unwrap_err().to_string();
+            let want = format!("`{name}` has no `target` in slop.toml");
+            assert!(err.contains(&want), "{err}");
+        }
     }
 
     #[test]

@@ -244,6 +244,38 @@ fn node_project(node_module: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn a_board_without_a_target_generates_and_shows_no_chip() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    let project = node_project(
+        "module node {\n  type Mode = On | Off\n  type State = { mode: Mode }\n  \
+         type Input = { now_ms: int, on: bool }\n  type Output = { relay: bool }\n  \
+         pure val init: State = { mode: Off }\n  \
+         pure def step(s: State, i: Input): { state: State, out: Output } = {\n    \
+         val mode = if (i.on) On else Off\n    \
+         { state: { mode: mode }, out: { relay: mode == On } }\n  }\n}\n",
+    );
+    let toml = project.path().join("slop.toml");
+    let text = fs::read_to_string(&toml).unwrap();
+    let text = text
+        .replace("target = \"esp32c3\"\n", "")
+        .replace("target = \"esp32s3\"\n", "");
+    assert!(!text.contains("target"));
+    fs::write(&toml, text).unwrap();
+
+    let out = slop(project.path(), &quint, &["gen"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dot = fs::read_to_string(project.path().join("out/gen/system.dot")).unwrap();
+    assert!(dot.contains("bench, id 2\""), "{dot}");
+    assert!(dot.contains("id 1, c"), "{dot}");
+}
+
+#[test]
 fn a_diagram_that_cannot_be_drawn_is_a_warning() {
     let Some(quint) = require_quint() else {
         return;

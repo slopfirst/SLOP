@@ -161,6 +161,7 @@ proofs = "quint/tank_pump/controller_proof_v2.lean"  # optional: Lean file for -
 ```
 
 - Paths in `slop.toml` are relative to its folder.
+- `target` is the chip of the board, `esp32s3` or `esp32c3`. It is optional for a node and for the bench. Leave it out for a board that `slop` does not build or flash, for example when you audit firmware for another chip. `slop build`, `slop emu` and `slop ota` need it.
 - `out_dir` is optional. When set, `slop gen` writes the logic files and the diagrams, and `slop trace` writes the ITF trace and the LARP script, under that folder with the same relative layout, for example `audit/quint/traces/<system folder>/`. It must be a relative path without `..`. `slop build`, `slop emu` and `slop report` do not read it yet, so build from the default layout.
 - `slop` rejects a `slop.toml` with any of these:
   - a duplicate node name, or a node id that another node or the bench uses

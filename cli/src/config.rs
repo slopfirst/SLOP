@@ -42,7 +42,9 @@ pub struct ProveSettings {
 pub struct Node {
     pub name: String,
     pub id: u8,
-    pub target: Target,
+    /// The chip of the board. Only a node that slop builds or flashes needs it.
+    #[serde(default)]
+    pub target: Option<Target>,
     pub lang: Lang,
     pub project: PathBuf,
     #[serde(default)]
@@ -54,8 +56,19 @@ pub struct Node {
 pub struct Bench {
     pub id: u8,
     pub module: String,
-    pub target: Target,
+    #[serde(default)]
+    pub target: Option<Target>,
     pub project: PathBuf,
+}
+
+/// The chip of `board`, for a command that cannot work without it.
+pub fn need_target(board: &str, target: Option<Target>) -> Result<Target> {
+    target.ok_or_else(|| {
+        anyhow!(
+            "`{board}` has no `target` in slop.toml. \
+             Add target = \"esp32s3\" or \"esp32c3\" to build, emulate or flash it"
+        )
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -153,12 +166,12 @@ impl Manifest {
                     node.id
                 );
             }
-            if node.lang == Lang::Rust && node.target == Target::Esp32s3 {
+            if node.lang == Lang::Rust && node.target == Some(Target::Esp32s3) {
                 bail!(
                     "node `{}`: lang \"rust\" does not work on target \"{}\". \
                      Rust on the ESP32-S3 is out of scope. Use lang \"c\"",
                     node.name,
-                    node.target
+                    Target::Esp32s3
                 );
             }
         }
@@ -416,7 +429,7 @@ proofs = "quint/tank_pump/controller_proof_v2.lean"
         assert_eq!(manifest.invariant, "safe");
         assert_eq!(manifest.nodes[0].name, "heater");
         assert_eq!(manifest.nodes[0].lang, Lang::Rust);
-        assert_eq!(manifest.nodes[0].target, Target::Esp32c3);
+        assert_eq!(manifest.nodes[0].target, Some(Target::Esp32c3));
         assert_eq!(manifest.bench.as_ref().unwrap().module, "room");
         assert_eq!(manifest.quint, QuintSettings::default());
     }
@@ -531,6 +544,16 @@ project = "firmware/router"
     fn rejects_unknown_lang() {
         let text = NODE_TOML.replace("lang = \"rust\"", "lang = \"go\"");
         assert!(error(&text).contains("unknown variant `go`, expected `c` or `rust`"));
+    }
+
+    #[test]
+    fn a_board_needs_no_target() {
+        let text = NODE_TOML
+            .replace("target = \"esp32c3\"\n", "")
+            .replace("target = \"esp32s3\"\n", "");
+        let manifest = Manifest::parse(&text).unwrap();
+        assert_eq!(manifest.nodes[0].target, None);
+        assert_eq!(manifest.bench.unwrap().target, None);
     }
 
     #[test]

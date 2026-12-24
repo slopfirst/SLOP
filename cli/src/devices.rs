@@ -623,12 +623,13 @@ pub struct VerifiedBoard {
 fn expected_manifest_chip(manifest: Option<&config::Manifest>, board: &str) -> Option<String> {
     let m = manifest?;
     if board == "bench" {
-        return m.bench.as_ref().map(|b| b.target.to_string());
+        return m.bench.as_ref()?.target.map(|t| t.to_string());
     }
     m.nodes
         .iter()
-        .find(|n| n.name == board)
-        .map(|n| n.target.to_string())
+        .find(|n| n.name == board)?
+        .target
+        .map(|t| t.to_string())
 }
 
 /// Checks that `port` connects to `expected_board` and refuses swapped cables or wrong chips.

@@ -109,11 +109,12 @@ In `slop.toml`:
 - `spec` names the v2 system spec. Pass v1 with the `spec` parameter.
 - Set `lang = "c"` on every node. A C++ or Rust firmware can link the C
   logic: `logic.h` has `extern "C"` guards.
-- `target` accepts only `esp32s3` and `esp32c3`. If the audited firmware
-  runs on one of them, use that chip. For any other chip, use `esp32s3` and
-  tell the user that it is a placeholder.
+- Set `target` only if the audited firmware runs on an `esp32s3` or an
+  `esp32c3`. For any other chip, leave it out. If `slop` then reports
+  "missing field `target`", it is an older version: use `esp32s3` and tell
+  the user that it is a placeholder.
 - Set each node `project` to a folder of its own, for example `slop/<node>`.
-- Add the `[bench]` table with `module`, `target` and `project`, for example
+- Add the `[bench]` table with `id`, `module` and `project`, for example
   `slop/bench`. `generate` writes the plant model there.
 
 These folders keep `generate` out of the firmware under audit.
