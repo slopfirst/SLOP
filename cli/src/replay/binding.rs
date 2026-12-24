@@ -16,7 +16,8 @@
 //!    system spec passes the time after the step.
 //! 2. A literal in every call of `<node>::step` in the action.
 //! 3. A `nondet` name in scope at the call, read from `mbt::nondetPicks` of
-//!    the trace state that the step made.
+//!    the trace state that the step made. The trace keeps one pick per name,
+//!    so a name that the step can bind more than once is unknown.
 //! 4. A system variable that no `val`, `nondet` or parameter hides at the
 //!    call, read from the trace state before the step: the action reads its
 //!    variables in that state.
@@ -346,6 +347,13 @@ fn source(
         }
         Some(Arg::Name(name, Bound::Free)) if vars.contains(name) => {
             return Source::Var(name.clone(), rest.to_string(), leaf.kind.clone());
+        }
+        Some(Arg::Name(name, Bound::Shared)) => {
+            let why = format!(
+                "one step can bind `nondet {name}` more than once, and the trace keeps one pick \
+                 per name. Give the bindings different names"
+            );
+            return Source::Unknown(leaf.kind.clone(), why);
         }
         _ => {}
     }
@@ -770,6 +778,9 @@ enum Arg {
 enum Bound {
     /// A `nondet` binding: the trace records its pick.
     Nondet,
+    /// A `nondet` binding of a name that the same step can bind again. The
+    /// pick in the trace may be the other one.
+    Shared,
     /// A `val`, a local definition or a parameter. It hides a system
     /// variable of the same name.
     Local,
@@ -784,6 +795,50 @@ struct Scan {
     /// passes for each input field. Empty when a call is opaque.
     calls: BTreeMap<String, BTreeMap<String, Arg>>,
 }
+
+/// How many `nondet` bindings of each name run in one step, at most.
+type Picks = BTreeMap<String, usize>;
+
+fn join(to: &mut Picks, more: &Picks, count: fn(usize, usize) -> usize) {
+    for (name, n) in more {
+        let seen = to.entry(name.clone()).or_default();
+        *seen = count(*seen, *n);
+    }
+}
+
+/// The bindings that run when an expression runs.
+#[derive(Default)]
+struct Runs {
+    picks: Picks,
+    /// The same for a step that the trace names after an action in it.
+    named: BTreeMap<String, Picks>,
+}
+
+impl Runs {
+    /// `self` or `other` runs.
+    fn or(&mut self, other: Runs) {
+        join(&mut self.picks, &other.picks, usize::max);
+        for (action, picks) in other.named {
+            join(self.named.entry(action).or_default(), &picks, usize::max);
+        }
+    }
+
+    /// `self` and `other` run in the same step.
+    fn and(&mut self, mut other: Runs) {
+        for picks in self.named.values_mut() {
+            join(picks, &other.picks, std::ops::Add::add);
+        }
+        for picks in other.named.values_mut() {
+            join(picks, &self.picks, std::ops::Add::add);
+        }
+        join(&mut self.picks, &other.picks, std::ops::Add::add);
+        other.picks.clear();
+        self.or(other);
+    }
+}
+
+/// An expression, and the module it is written in.
+type Part<'a> = (&'a str, &'a Value);
 
 /// The calls of the node's `step` in one action.
 #[derive(Default)]
@@ -1159,7 +1214,106 @@ impl SystemIr {
                 scan.calls.insert(name.clone(), calls.args);
             }
         }
+        let picks = self.step_picks();
+        for (action, args) in &mut scan.calls {
+            for arg in args.values_mut() {
+                if let Arg::Name(name, bound @ Bound::Nondet) = arg
+                    && picks.get(action).and_then(|picks| picks.get(name)) != Some(&1)
+                {
+                    *bound = Bound::Shared;
+                }
+            }
+        }
         scan
+    }
+
+    /// For each action: the `nondet` bindings that can run in a step that the
+    /// trace names after it. These are the ones in the action, but also those
+    /// around it and beside it in an `all`: the trace names one action.
+    fn step_picks(&self) -> BTreeMap<String, Picks> {
+        let mut runs = Runs::default();
+        for (module, _, body) in &self.actions {
+            runs.or(self.runs((module, body), &mut Vec::new()));
+        }
+        runs.named
+    }
+
+    /// `within`: the expressions around `expr`, to stop on recursion.
+    fn runs<'a>(&'a self, (module, expr): Part<'a>, within: &mut Vec<&'a Value>) -> Runs {
+        let mut runs = Runs::default();
+        if within.iter().any(|outer| std::ptr::eq(*outer, expr)) {
+            return runs;
+        }
+        within.push(expr);
+        let (every, one_of) = self.parts(module, expr);
+        for part in one_of {
+            runs.or(self.runs(part, within));
+        }
+        for part in every {
+            runs.and(self.runs(part, within));
+        }
+        within.pop();
+        let opdef = &expr["opdef"];
+        if opdef["qualifier"] == "nondet"
+            && let Some(name) = opdef["name"].as_str()
+        {
+            runs.and(Runs {
+                picks: Picks::from([(name.to_string(), 1)]),
+                named: BTreeMap::new(),
+            });
+        }
+        for (_, name, body) in &self.actions {
+            if std::ptr::eq(body, expr) {
+                let picks = runs.picks.clone();
+                join(
+                    runs.named.entry(name.clone()).or_default(),
+                    &picks,
+                    usize::max,
+                );
+            }
+        }
+        runs
+    }
+
+    /// The parts of `expr` that can hold an action: those that all run in one
+    /// step, and those of which one runs. An action that `expr` names is one
+    /// of them.
+    fn parts<'a>(&'a self, module: &'a str, expr: &'a Value) -> (Vec<Part<'a>>, Vec<Part<'a>>) {
+        let args = expr["args"].as_array().into_iter().flatten();
+        let args = args.map(|arg| (module, arg)).collect();
+        let name = match expr["kind"].as_str() {
+            Some("let") => {
+                let (opdef, body) = (&expr["opdef"], (module, &expr["expr"]));
+                if opdef["qualifier"] != "action" {
+                    return (vec![body], Vec::new());
+                }
+                // A local action may run more than once.
+                let local = (module, &opdef["expr"]);
+                return (vec![local, local, body], Vec::new());
+            }
+            Some("lambda") => return (vec![(module, &expr["expr"])], Vec::new()),
+            Some("app") => expr["opcode"].as_str(),
+            Some("name") => expr["name"].as_str(),
+            _ => None,
+        };
+        match name.unwrap_or_default() {
+            "actionAny" | "ite" | "matchVariant" => (Vec::new(), args),
+            // These make one step after the other.
+            "then" | "reps" | "expect" | "fail" => (Vec::new(), args),
+            name => (args, self.actions_named(module, name)),
+        }
+    }
+
+    /// The bodies of the actions that `name` in `module` may be. For an import
+    /// that [`SystemIr::resolve`] does not follow: every action of that name.
+    fn actions_named(&self, module: &str, name: &str) -> Vec<Part<'_>> {
+        let short = name.rsplit("::").next().unwrap_or(name);
+        let target = self.resolve(module, name).map(|i| &self.defs[i].module);
+        self.actions
+            .iter()
+            .filter(|(m, n, _)| n == short && target.is_none_or(|target| target == m))
+            .map(|(m, _, body)| (m.as_str(), body))
+            .collect()
     }
 
     /// Resolves a module-level `pure val` with a literal value (`bool`, `int`,
@@ -1725,6 +1879,53 @@ mod tests {
         assert_eq!(ir.resolve("system", "helper"), Some(1));
         // A module that does not define or import `helper` finds nothing.
         assert_eq!(ir.resolve("third", "helper"), None);
+    }
+
+    /// The trace names one action and keeps one pick per `nondet` name. The
+    /// parts of an `all` share a step, the branches of an `any` do not.
+    #[test]
+    fn a_step_binds_a_name_around_an_action_and_beside_it() {
+        let name = |name: &str| serde_json::json!({ "kind": "name", "name": name });
+        let app = |opcode: &str, args: &[Value]| serde_json::json!({ "kind": "app", "opcode": opcode, "args": args });
+        let pick = |body: Value| {
+            serde_json::json!({
+                "kind": "let",
+                "opdef": { "kind": "def", "qualifier": "nondet", "name": "p", "expr": name("Bool") },
+                "expr": body,
+            })
+        };
+        let all = |args: &[Value]| app("actionAll", args);
+        let any = |args: &[Value]| app("actionAny", args);
+        let tick = || name("tick");
+        for (step, count) in [
+            (tick(), 1),
+            (any(&[tick(), name("gust")]), 1),
+            (app("then", &[tick(), name("gust")]), 1),
+            (pick(any(&[tick()])), 2),
+            (any(&[all(&[tick(), name("gust")])]), 2),
+            (all(&[name("gust"), any(&[tick(), name("idle")])]), 2),
+            (any(&[tick(), all(&[tick(), name("gust")])]), 2),
+            // `W::gust` comes from an import that replay does not follow.
+            (all(&[tick(), name("W::gust")]), 2),
+            (app("with_gust", &[tick()]), 2),
+            (all(&[tick(), name("idle")]), 1),
+        ] {
+            let with_gust = serde_json::json!({
+                "kind": "lambda", "params": [{ "name": "act" }],
+                "expr": all(&[name("act"), name("gust")]),
+            });
+            let mut ir = SystemIr::default();
+            for (name, body) in [
+                ("tick", pick(any(&[]))),
+                ("gust", pick(any(&[]))),
+                ("idle", any(&[])),
+                ("with_gust", with_gust),
+                ("step", step.clone()),
+            ] {
+                ir.actions.push(("system".into(), name.into(), body));
+            }
+            assert_eq!(ir.step_picks()["tick"]["p"], count, "{step}");
+        }
     }
 
     /// `action step = tick` calls what `tick` calls. A `val t` whose name

@@ -858,6 +858,48 @@ fn replay_host_exits_3_on_a_pick_that_does_not_fit_the_input() {
     assert!(text.contains("`Jog` is not a variant"), "{text}");
 }
 
+/// Quint keeps one pick per `nondet` name and step. Here `tick` reads the door
+/// as `seen`, always `Closed`, and another binding of `seen` in the same step,
+/// around `tick` or beside it, picks `Open`. That is the pick in the trace. On
+/// `Open`, v2 would leave the counterexample, but it never got `Open`.
+#[test]
+fn replay_host_gives_no_verdict_on_a_pick_that_the_step_binds_twice() {
+    let Some(quint) = require_quint() else {
+        return;
+    };
+    if !require_cc() {
+        return;
+    }
+    let around = "{ nondet seen = Set(G::Open).oneOf() any { tick, open_door, close_door } }";
+    let beside = "any { all { tick, look }, open_door, close_door }
+  action look = { nondet seen = Set(G::Open).oneOf() seen == G::Open }";
+    for step in [around, beside] {
+        let project = tempfile::tempdir().unwrap();
+        copy_dir(Path::new(GUARD), project.path());
+        let [v1, v2] = ["quint/guard/system_v1.qnt", "quint/guard/system_v2.qnt"];
+        for spec in [v1, v2] {
+            let path = project.path().join(spec);
+            let source = fs::read_to_string(&path)
+                .unwrap()
+                .replace(
+                    "nondet cmd",
+                    "nondet seen = Set(G::Closed).oneOf()\n    nondet cmd",
+                )
+                .replace("door: door, cmd", "door: seen, cmd")
+                .replace("any { tick, open_door, close_door }", step);
+            fs::write(&path, source).unwrap();
+        }
+        let out = slop(project.path(), &quint, &["trace", "--spec", v1]);
+        assert!(out.status.success(), "{}", text(&out));
+        let trace = project.path().join("quint/traces/guard/system_v1.itf.json");
+        let out = replay(project.path(), &quint, &trace, "guard", v2);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(3), "{step}: {log}");
+        assert!(log.contains("input `door`"), "{step}: {log}");
+        assert!(log.contains("`nondet seen`"), "{step}: {log}");
+    }
+}
+
 /// Issue 109, the shape of the ArduPilot fence audit: the trace action `step`
 /// only names `tick`, and the fence input `breach` is built from a `val` on
 /// the next drone state. Replay cannot read `breach` from the trace, so it
