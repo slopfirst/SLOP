@@ -190,8 +190,12 @@ impl Run<'_> {
             return Err(format!("replay does not compute `{name}`"));
         };
         let def = &ir.defs[index];
-        let pure = ["pureval", "puredef", "val", "def"].contains(&def.qualifier.as_str());
-        if !pure && !(action && def.qualifier == "action") {
+        let computed = match def.qualifier.as_str() {
+            "pureval" | "puredef" | "val" | "def" => true,
+            "action" => action,
+            _ => false,
+        };
+        if !computed {
             return Err(format!("`{name}` is not a value or a helper"));
         }
         let params: Vec<String> = params(&def.body).collect();
