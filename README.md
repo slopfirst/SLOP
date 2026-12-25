@@ -13,11 +13,11 @@
 A safety spec in. Firmware logic, a fault-injected test on real boards and a signed report out.</p>
 
 <!-- slop:audit-record:start -->
-<p align="center"><a href="https://slopfirst.com/reported/"><img src="docs/assets/audit-record.svg" width="100%" alt="Audit record: 132 projects audited, 694k GitHub stars combined, 164 results stamped (78 confirmed), 96 fix PRs opened upstream, 19 merged, 8 issues accepted. Numbers as of 2026-12-24."></a></p>
+<p align="center"><a href="https://slopfirst.com/reported/"><img src="docs/assets/audit-record.svg" width="100%" alt="Audit record: 132 projects audited, 695k GitHub stars combined, 164 results stamped (78 confirmed), 96 fix PRs opened upstream, 20 merged, 8 issues accepted. Numbers as of 2026-12-25."></a></p>
 
-We pointed it at open-source firmware: 132 projects audited, 96 fix PRs opened upstream, 19 merged so far.
+We pointed it at open-source firmware: 132 projects audited, 96 fix PRs opened upstream, 20 merged so far.
 
-Audit record: 132 projects audited, 694k GitHub stars combined, 164 results stamped (78 confirmed), 96 fix PRs opened upstream, 19 merged, 8 issues accepted. Numbers as of 2026-12-24.
+Audit record: 132 projects audited, 695k GitHub stars combined, 164 results stamped (78 confirmed), 96 fix PRs opened upstream, 20 merged, 8 issues accepted. Numbers as of 2026-12-25.
 <!-- slop:audit-record:end -->
 
 ## Audit your firmware
@@ -87,7 +87,7 @@ Point SLOP at an existing firmware project.
 It models the safety decision in Quint, proves the bug on the real source with a host harness and `esp-emu`, and drafts a fix.
 An independent agent tries to refute each finding before anything goes upstream.
 <!-- slop:audit-summary:start -->
-So far: 132 projects audited, 96 fix PRs upstream, 19 merged (as of 2026-12-24). Receipts for merged fixes: [slopfirst.com/reported](https://slopfirst.com/reported/).
+So far: 132 projects audited, 96 fix PRs upstream, 20 merged (as of 2026-12-25). Receipts for merged fixes: [slopfirst.com/reported](https://slopfirst.com/reported/).
 <!-- slop:audit-summary:end -->
 
 Two paths share the pipeline:
