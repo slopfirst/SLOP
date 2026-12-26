@@ -189,13 +189,14 @@ fn host_inner(
 
     let mut logic = replay(project, quint, spec, node, entry.lang, &trace)?;
     let source_logic = match &source {
-        Some((name, _)) if !same_spec => Some(own_logic(
+        Some((name, path)) if !same_spec => Some(own_logic(
             project,
             quint,
             node,
             entry.lang,
             &trace,
             name,
+            path,
             quiet_stdout,
         )?),
         _ => None,
@@ -329,17 +330,23 @@ fn own_spec(project: &Project, trace: &Trace, label: &str) -> Result<Option<(Str
     Ok(Some((source.to_string(), path)))
 }
 
-/// The spec file `source` of a trace, if this project has it. Only to compare
-/// with another path: on Windows it starts with `\\?\`, and Quint cannot read
-/// the imports of a spec at such a path. Give Quint `source` itself.
+/// The spec file `source` of a trace, if this project has it.
 fn source_path(project: &Project, source: &str) -> Option<PathBuf> {
     let path = project.root.join(source).canonicalize().ok()?;
     path.is_file().then_some(path)
 }
 
+/// `path` relative to the project root when it lies inside it, as
+/// `Project::spec` gives it. A canonical path starts with `\\?\` on Windows.
+/// Quint joins an import to it with `/`, and such a path cannot be opened.
+fn from_root<'a>(project: &Project, path: &'a Path) -> &'a Path {
+    path.strip_prefix(&project.root).unwrap_or(path)
+}
+
 /// The logic of the trace's own spec must follow the whole trace, or the
 /// input rules or the generator are wrong. Without that check a bug would
 /// read as PASS.
+#[allow(clippy::too_many_arguments)]
 fn own_logic(
     project: &Project,
     quint: &Quint,
@@ -347,9 +354,10 @@ fn own_logic(
     lang: Lang,
     trace: &Trace,
     name: &str,
+    path: &Path,
     quiet_stdout: bool,
 ) -> Result<Replayed> {
-    let own = replay(project, quint, Path::new(name), node, lang, trace)?;
+    let own = replay(project, quint, from_root(project, path), node, lang, trace)?;
     if let Some((k, fields)) = &own.divergence {
         if !quiet_stdout {
             print_difference(trace, *k, fields);
@@ -421,7 +429,7 @@ fn same_inputs(
             if Some(&path) == project.root.join(spec).canonicalize().ok().as_ref() {
                 return Ok(());
             }
-            read = replay(project, quint, Path::new(source), node, lang, trace)?;
+            read = replay(project, quint, from_root(project, &path), node, lang, trace)?;
             if read.divergence.is_some() {
                 if in_trace {
                     return Ok(());
@@ -493,9 +501,9 @@ pub(crate) fn divergence(
         .as_ref()
         .is_some_and(|(_, path)| Some(path) == resolve(spec).as_ref());
     let own = match &source {
-        Some((name, _)) if !same_spec => {
-            Some(own_logic(project, quint, node, lang, trace, name, false)?)
-        }
+        Some((name, path)) if !same_spec => Some(own_logic(
+            project, quint, node, lang, trace, name, path, false,
+        )?),
         _ => None,
     };
     let mut logic = replay(project, quint, spec, node, lang, trace)?;
