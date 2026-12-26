@@ -869,7 +869,7 @@ The labels `must`, `should` and `nice` give the priority. Work on `must` first.
 
 Answer a question in the issue that touches it, then remove it here.
 
-1. Nothing checks that the board runs the expected `firmware_sha256` during LARP.
+1. `slop larp` verifies `@L {"t":...,"ev":"fw","node":"...","sha256":"..."}` against `out/<node>/manifest.json` (and enforces it with `--require-firmware-match`). Firmware emission of `ev:"fw"` on the real boards still waits for the next rig flash and OTA run.
 2. `now_ms` is a 32-bit millisecond counter. It wraps after 24.8 days.
 3. HELLO and OTA frames have no authentication.
 4. The spec restarts a node on the next tick. A real board needs 1 s or more.
