@@ -1,6 +1,7 @@
 // Presentational views. Each one takes plain data and returns DOM. None keeps state or talks to the backend.
 import { h } from './dom.js';
 import { sanitizeSvgText, unsafeAttribute } from '../lib/diagram.mjs';
+import { nodeInspectorData, parseDotGraph } from '../lib/mcp-ui.mjs';
 
 const empty = (...text) => h('p', { class: 'empty' }, ...text);
 
@@ -38,17 +39,93 @@ export function notYetPanel(v) {
 }
 
 // One figure per diagram. The SVG is cleaned twice: as text and as a tree (event handlers, links,
-// script, foreignObject).
-export function diagramFigures(diagrams) {
+// script, foreignObject). Interactive: filter pills, per-diagram zoom, and clickable node inspector.
+export function diagramFigures(diagrams, { nodeNames = [], onInspectLogic = null } = {}) {
   if (diagrams.length === 0) return [empty('No diagram yet. slop gen writes them to out/gen/.')];
   const out = [];
   if (diagrams[0].sample) {
     out.push(h('p', { class: 'caution' }, 'These are reference diagrams of the demo. They are not made from the spec of this project: slop gen does not write diagrams yet.'));
   }
-  out.push(h('div', { class: 'diagrams' }, diagrams.map((d) => {
-    const fig = h('figure', { class: 'diagram', 'data-name': d.name });
+
+  const figures = [];
+  let activeFilter = 'all';
+
+  function applyFilter(next) {
+    activeFilter = next;
+    for (const { name, fig } of figures) fig.hidden = activeFilter !== 'all' && name !== activeFilter;
+    if (filterBar) {
+      for (const btn of filterBar.querySelectorAll('button')) {
+        const on = btn.dataset.filter === activeFilter;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', String(on));
+      }
+    }
+  }
+
+  let filterBar = null;
+  if (diagrams.length > 1) {
+    filterBar = h('div', { class: 'diagram-filters', role: 'toolbar', 'aria-label': 'Filter diagrams' },
+      h('button', { type: 'button', class: 'quiet active', 'data-filter': 'all', 'aria-pressed': 'true', onclick: () => applyFilter('all') }, `All (${diagrams.length})`),
+      ...diagrams.map((d) => h('button', { type: 'button', class: 'quiet', 'data-filter': d.name, 'aria-pressed': 'false', onclick: () => applyFilter(d.name) }, d.name)));
+    out.push(filterBar);
+  }
+
+  const knownNodes = new Set(nodeNames);
+
+  const grid = h('div', { class: 'diagrams' }, diagrams.map((d) => {
+    const graph = parseDotGraph(d.dot);
+    let zoom = 100;
+    const zoomLabel = h('span', { class: 'zoom-val' }, '100%');
+    const canvas = h('div', { class: 'diagram-canvas' });
+    const inspector = h('div', { class: 'diagram-inspector', hidden: true });
+    let svgEl = null;
+
+    const setZoom = (next) => {
+      zoom = Math.max(50, Math.min(250, next));
+      zoomLabel.textContent = `${zoom}%`;
+      if (svgEl) svgEl.style.transform = zoom === 100 ? '' : `scale(${zoom / 100})`;
+    };
+
+    const showNode = (nodeId, clickedGroup) => {
+      if (svgEl) {
+        for (const g of svgEl.querySelectorAll('g.node[data-selected]')) g.removeAttribute('data-selected');
+      }
+      clickedGroup?.setAttribute('data-selected', 'true');
+      const info = nodeInspectorData(graph, nodeId);
+      if (!info) return;
+      const fmtEdge = (e, dir) => h('li', {},
+        h('code', {}, dir === 'in' ? `${e.from} →` : `→ ${e.to}`),
+        e.label ? ` ${e.label}` : '');
+      const targetNode = knownNodes.has(info.id) ? info.id : knownNodes.has(d.name) ? d.name : null;
+      inspector.hidden = false;
+      inspector.replaceChildren(
+        h('div', { class: 'inspector-head' },
+          h('strong', {}, info.label.replace(/\n/g, ' · ')),
+          targetNode && onInspectLogic
+            ? h('button', { type: 'button', class: 'quiet inspector-jump', onclick: () => onInspectLogic(targetNode) }, `Inspect ${targetNode} logic →`)
+            : null,
+          h('button', { type: 'button', class: 'quiet inspector-close', onclick: () => { clickedGroup?.removeAttribute('data-selected'); inspector.hidden = true; } }, 'Clear')),
+        h('div', { class: 'inspector-cols' },
+          h('div', {},
+            h('span', { class: 'inspector-k' }, `Incoming (${info.incoming.length})`),
+            info.incoming.length ? h('ul', {}, info.incoming.map((e) => fmtEdge(e, 'in'))) : h('p', { class: 'empty' }, 'None')),
+          h('div', {},
+            h('span', { class: 'inspector-k' }, `Outgoing (${info.outgoing.length})`),
+            info.outgoing.length ? h('ul', {}, info.outgoing.map((e) => fmtEdge(e, 'out'))) : h('p', { class: 'empty' }, 'None'))),
+      );
+    };
+
+    const head = h('div', { class: 'diagram-head' },
+      h('figcaption', {}, d.sample ? `${d.name}, reference` : d.name),
+      h('div', { class: 'diagram-tools' },
+        h('button', { type: 'button', class: 'quiet', title: 'Zoom out', onclick: () => setZoom(zoom - 25) }, '−'),
+        zoomLabel,
+        h('button', { type: 'button', class: 'quiet', title: 'Zoom in', onclick: () => setZoom(zoom + 25) }, '+'),
+        h('button', { type: 'button', class: 'quiet', title: 'Reset zoom', onclick: () => setZoom(100) }, 'Reset')));
+
+    const fig = h('figure', { class: 'diagram', 'data-name': d.name }, head, canvas, inspector);
     if (!d.svg) {
-      fig.append(empty(`Graphviz could not draw ${d.name}.dot: ${(d.errors ?? []).map((e) => e.message).join('; ')}`));
+      canvas.append(empty(`Graphviz could not draw ${d.name}.dot: ${(d.errors ?? []).map((e) => e.message).join('; ')}`));
     } else {
       const svg = new DOMParser().parseFromString(sanitizeSvgText(d.svg), 'image/svg+xml').documentElement;
       for (const s of svg.querySelectorAll('script, foreignObject')) s.remove();
@@ -57,11 +134,28 @@ export function diagramFigures(diagrams) {
       }
       // Spec ids such as "plant" must not clash with ids of the page.
       for (const el of svg.querySelectorAll('[id]')) el.id = `dg-${d.name}-${el.id}`;
-      fig.append(document.importNode(svg, true));
+      svgEl = document.importNode(svg, true);
+      for (const g of svgEl.querySelectorAll('g.node')) {
+        const title = g.querySelector('title')?.textContent?.trim();
+        if (!title) continue;
+        g.setAttribute('tabindex', '0');
+        g.setAttribute('role', 'button');
+        g.setAttribute('aria-label', `Inspect state ${title}`);
+        g.addEventListener('click', () => showNode(title, g));
+        g.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            showNode(title, g);
+          }
+        });
+      }
+      canvas.append(svgEl);
     }
-    fig.append(h('figcaption', {}, d.sample ? `${d.name}, reference` : d.name));
+    figures.push({ name: d.name, fig });
     return fig;
-  })));
+  }));
+
+  out.push(grid);
   return out;
 }
 

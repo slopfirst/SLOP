@@ -42,6 +42,26 @@ Open this link once: http://127.0.0.1:5173/?launch=<code>
 | `SLOP_TURN_TIMEOUT_MS` | 30 minutes | Longest agent turn. Then the backend kills it. |
 | `SLOP_BENCH_PORT` | none | Serial port of the bench, best a `/dev/serial/by-id/...` path. The backend opens it once at start (that resets the bench) and opens no other port. When the port closes or does not open, it tries again every 3 s. Without it the bench panel shows the bench as off. |
 | `SLOP_BENCH_ACK_MS` | 2000 | How long a bench command waits for its `ack`. |
+| `SLOP_TOKEN` | random | Optional session and Bearer token (at least 16 characters). Set it on a remote server so external MCP clients can connect with `Authorization: Bearer <SLOP_TOKEN>`. Never printed to stdout. |
+| `SLOP_PUBLIC_HOSTS` | none | Comma-separated public `Host` names (e.g. `app.slopfirst.com`) allowed in addition to the bound address when serving behind a reverse proxy. Enables `https://` Origin checks and `Secure` session cookies behind `x-forwarded-proto: https`. |
+| `SLOP_MCP_MAX_SESSIONS` | 8 | Maximum concurrent remote MCP sessions on `/mcp`. |
+| `SLOP_MCP_IDLE_TIMEOUT_MS` | 30 minutes | Idle remote MCP sessions (with no in-flight tool call) are closed after this duration. |
+| `SLOP_MCP_REQUEST_TIMEOUT_MS` | 15 minutes | Maximum wait for one remote MCP JSON-RPC request before cancelling it. |
+
+## Remote MCP (Streamable HTTP)
+
+External MCP clients (Claude Code, Claude Desktop, Antigravity, or any MCP Streamable HTTP 2025-03-26 client) can connect directly to `/mcp` using their own subscription/tokens — no local SLOP or Quint install is needed on the client machine:
+
+```sh
+claude mcp add --transport http slop "https://app.slopfirst.com/mcp" \
+  --header "Authorization: Bearer $SLOP_TOKEN"
+```
+
+- Pass `?project=<id>` to bind the session to a specific project from `SLOP_PROJECTS`.
+- `POST /mcp` handles `initialize` (returning `Mcp-Session-Id`), JSON-RPC requests, batches, and notifications (`202 Accepted`).
+- `GET /mcp` with `Accept: text/event-stream` and `Mcp-Session-Id` streams server-initiated JSON-RPC notifications over SSE.
+- `DELETE /mcp` with `Mcp-Session-Id` terminates the session and kills its `slop mcp` process group.
+- Every remote `tools/call` and its result are published live to the web UI over `/ws`, updating the stage rail, Remote MCP activity feed, diagrams, spec, and generated logic in real time.
 
 ## Agent
 

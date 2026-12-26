@@ -15,6 +15,7 @@ import { openBenchSerial } from './bench/serial.mjs';
 import { createProjectApi } from './project.mjs';
 import { createFlashApi } from './flash.mjs';
 import { createReportApi } from './report.mjs';
+import { createRemoteMcpService } from './mcp.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const cfg = readConfig({ env: process.env, root });
@@ -54,19 +55,30 @@ const apply = createApplyService({
   busy: (id) => pool?.busy(id) ?? false,
   check: slopBin ? ({ dir }) => runSlopCheck({ slopBin, dir }) : null,
 });
+// Remote MCP Streamable HTTP endpoint at `/mcp` so external Claude/MCP clients can connect using
+// their own subscription while the web UI visualizes every step in real time.
+const mcp = createRemoteMcpService({
+  hub,
+  projects: cfg.projects,
+  slopBin,
+  maxSessions: cfg.mcpMaxSessions,
+  idleTimeoutMs: cfg.mcpIdleTimeoutMs,
+  requestTimeoutMs: cfg.mcpRequestTimeoutMs,
+});
 // The bench: the one serial port the backend opens (SLOP_BENCH_PORT). Opening it resets the bench.
 const bench = createBenchService({ hub, path: cfg.benchPort, open: openBenchSerial, ackTimeoutMs: cfg.benchAckTimeoutMs });
 await bench.start();
 
 let app;
 try {
-  app = await startAppServer({ hub, publicDir: cfg.publicDir, api: { ...createProjectApi({ projects: cfg.projects }), ...createFlashApi({ projects: cfg.projects }), ...createReportApi({ projects: cfg.projects }), ...apply.api }, streams: { '/api/bench/stream': bench.stream }, host: cfg.host, port: cfg.port });
+  app = await startAppServer({ hub, publicDir: cfg.publicDir, api: { ...createProjectApi({ projects: cfg.projects }), ...createFlashApi({ projects: cfg.projects }), ...createReportApi({ projects: cfg.projects }), ...apply.api }, streams: { '/api/bench/stream': bench.stream }, mcp: mcp.handler, publicHosts: cfg.publicHosts, host: cfg.host, port: cfg.port, token: cfg.token });
 } catch (err) {
   const why = err.code === 'EADDRINUSE' ? `port ${cfg.port} is in use: stop the other program, or set PORT` : err.message;
   console.error(`could not start the SLOP app: ${why}`);
   process.exit(1);
 }
 console.log(`SLOP app on ${app.url}`);
+console.log(`Remote MCP (Streamable HTTP) on ${app.url}mcp`);
 console.log(`Open this link once: ${app.launchUrl()}`);
 
 let prompt = null;
@@ -80,6 +92,7 @@ let closing = false;
 async function shutdown(code) {
   if (closing) {
     pool?.killNow(); // a second Ctrl-C does not wait, and leaves no turn behind
+    mcp.killNow();
     apply.killNow();
     process.exit(1);
   }
@@ -87,6 +100,7 @@ async function shutdown(code) {
   prompt?.close();
   // SIGTERM for the process group of each turn, then SIGKILL for what is left.
   await pool?.close();
+  await mcp.close();
   await apply.close();
   await bench.close();
   await app.close();
@@ -98,6 +112,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => shutdow
 function crash(err) {
   console.error(err);
   pool?.killNow();
+  mcp?.killNow();
   apply?.killNow();
   process.exit(1);
 }

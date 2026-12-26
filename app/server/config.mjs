@@ -7,6 +7,20 @@ export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 5173;
 // One agent turn may run a long firmware build.
 export const TURN_TIMEOUT_MS = 30 * 60 * 1000;
+export const MCP_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+export const MCP_REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
+
+function readPublicHosts(raw) {
+  if (!raw) return [];
+  const hosts = [];
+  for (const part of raw.split(',').map((s) => s.trim()).filter(Boolean)) {
+    if (part.includes('/') || part.includes(' ') || part.includes('@')) {
+      throw new Error(`SLOP_PUBLIC_HOSTS: "${part}" must be a hostname (optionally with :port)`);
+    }
+    hosts.push(part.toLowerCase());
+  }
+  return hosts;
+}
 
 function wholeNumber(env, name, fallback, min, max) {
   const raw = env[name];
@@ -47,6 +61,11 @@ export function readConfig({ env = process.env, root }) {
     benchPort: env.SLOP_BENCH_PORT || null,
     benchAckTimeoutMs: wholeNumber(env, 'SLOP_BENCH_ACK_MS', 2000, 100, 60 * 1000),
     turnTimeoutMs: wholeNumber(env, 'SLOP_TURN_TIMEOUT_MS', TURN_TIMEOUT_MS, 1000, 24 * 60 * 60 * 1000),
+    publicHosts: readPublicHosts(env.SLOP_PUBLIC_HOSTS),
+    token: env.SLOP_TOKEN || undefined,
+    mcpMaxSessions: wholeNumber(env, 'SLOP_MCP_MAX_SESSIONS', 8, 1, 64),
+    mcpIdleTimeoutMs: wholeNumber(env, 'SLOP_MCP_IDLE_TIMEOUT_MS', MCP_IDLE_TIMEOUT_MS, 5 * 1000, 24 * 60 * 60 * 1000),
+    mcpRequestTimeoutMs: wholeNumber(env, 'SLOP_MCP_REQUEST_TIMEOUT_MS', MCP_REQUEST_TIMEOUT_MS, 1000, 60 * 60 * 1000),
   };
 }
 
