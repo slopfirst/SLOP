@@ -131,7 +131,9 @@ function serveStatic(root, pathname, res, head) {
 // api: a map from a path under /api/ to `async (url) => value`. The value is sent as JSON, or as bytes
 // when it is a Buffer. A handler throws an error with `status: 404` for data that does not exist.
 // streams: a map from a path under /api/ to `(req, res) => void` that keeps the response open (SSE).
-export async function startAppServer({ hub, publicDir, api = {}, streams = {}, host = '127.0.0.1', port = 5173, token = randomBytes(32).toString('hex'), heartbeatMs = HEARTBEAT_MS }) {
+// mcp: optional Streamable HTTP handler `(req, res, url) => Promise<void> | void` mounted at `/mcp`.
+// publicHosts: optional extra Host values (e.g. reverse-proxy domain) allowed for remote access.
+export async function startAppServer({ hub, publicDir, api = {}, streams = {}, mcp = null, publicHosts = [], host = '127.0.0.1', port = 5173, token = randomBytes(32).toString('hex'), heartbeatMs = HEARTBEAT_MS }) {
   if (typeof token !== 'string' || token.length < 16) throw new Error('the session token must be a string of at least 16 characters');
   const root = resolve(publicDir);
   let allowedHosts = new Set();
@@ -139,6 +141,7 @@ export async function startAppServer({ hub, publicDir, api = {}, streams = {}, h
   let launchCode = null;
 
   const hasToken = (req) => cookies(req, cookieName).some((c) => sameSecret(c, token)) || sameSecret(bearer(req), token);
+  const isAllowedOrigin = (origin) => origin === undefined || [...allowedHosts].some((h) => origin === `http://${h}` || (publicHosts.length > 0 && origin === `https://${h}`));
 
   // The launch link: trade the one-time code for the session cookie, then leave the code behind.
   function launch(req, res, code) {
@@ -147,7 +150,8 @@ export async function startAppServer({ hub, publicDir, api = {}, streams = {}, h
     const headers = { location: '/' };
     if (fresh) {
       launchCode = null;
-      headers['set-cookie'] = `${cookieName}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE_S}`;
+      const secure = publicHosts.length > 0 && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+      headers['set-cookie'] = `${cookieName}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE_S}${secure}`;
     }
     return send(res, 303, '', undefined, headers);
   }
@@ -171,8 +175,14 @@ export async function startAppServer({ hub, publicDir, api = {}, streams = {}, h
     const url = parseUrl(req);
     const head = req.method === 'HEAD';
     if (!url) return send(res, 400, 'bad request\n');
+    const hostHeader = typeof req.headers.host === 'string' ? req.headers.host.toLowerCase() : '';
+    if (!allowedHosts.has(hostHeader)) return send(res, 403, 'forbidden host\n');
+    if (mcp && url.pathname === '/mcp') {
+      if (!isAllowedOrigin(req.headers.origin)) return send(res, 403, 'forbidden origin\n');
+      if (!hasToken(req)) return send(res, 401, 'token required\n');
+      return mcp(req, res, url);
+    }
     if (req.method !== 'GET' && !head) return send(res, 405, 'method not allowed\n');
-    if (!allowedHosts.has(req.headers.host)) return send(res, 403, 'forbidden host\n');
     if (url.pathname === '/' && url.searchParams.has('launch')) return launch(req, res, url.searchParams.get('launch'));
     if (!hasToken(req)) {
       if (url.pathname.startsWith('/api/')) return send(res, 401, 'token required\n');
@@ -198,9 +208,10 @@ export async function startAppServer({ hub, publicDir, api = {}, streams = {}, h
     socket.on('error', () => {});
     const url = parseUrl(req);
     const origin = req.headers.origin;
+    const hostHeader = typeof req.headers.host === 'string' ? req.headers.host.toLowerCase() : '';
     // A browser always sends Origin on a WebSocket. Another site's page fails here even with the cookie.
-    const originOk = origin === undefined || [...allowedHosts].some((h) => origin === `http://${h}`);
-    if (url?.pathname !== '/ws' || !allowedHosts.has(req.headers.host) || !originOk || !hasToken(req)) {
+    const originOk = isAllowedOrigin(origin);
+    if (url?.pathname !== '/ws' || !allowedHosts.has(hostHeader) || !originOk || !hasToken(req)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n', () => socket.destroy());
       return;
     }
@@ -246,7 +257,10 @@ export async function startAppServer({ hub, publicDir, api = {}, streams = {}, h
   const shown = address.family === 'IPv6' ? `[${address.address}]` : address.address;
   const names = [shown];
   if (address.address === '127.0.0.1' || address.address === '::1') names.push('localhost');
-  allowedHosts = new Set(names.map((n) => `${n}:${address.port}`));
+  allowedHosts = new Set([
+    ...names.map((n) => `${n}:${address.port}`.toLowerCase()),
+    ...publicHosts.map((h) => h.toLowerCase()),
+  ]);
   // Cookies ignore the port, so the name carries it: two apps on one host keep two sessions.
   cookieName = `slop_session_${address.port}`;
   const url = `http://${shown}:${address.port}/`;

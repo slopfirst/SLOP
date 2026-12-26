@@ -10,6 +10,7 @@ import { createReporter } from './ui/reporter.js';
 import { parseProposals } from './lib/proposals.mjs';
 import { createBenchView } from './ui/bench.js';
 import { checkEntry, createProposalGroup } from './ui/proposals.js';
+import { createMcpDrawer } from './ui/mcp.js';
 
 const WIDE = matchMedia('(min-width: 900px)');
 
@@ -97,6 +98,7 @@ async function refreshStatus() {
     renderChatState();
     $('project-box').hidden = projects.length < 2;
     $('project').replaceChildren(...projects.map((p) => h('option', { value: p.id, selected: p.id === app.projectId ? true : null }, p.id === '.' ? 'this repo' : p.id)));
+    mcpDrawer.setStatus(app.status.mcp);
     if (app.status.demo) setLink('Demo data. No agent, no tool and no board ran.', 'demo');
     else setLink(app.status.agent ? `Connected. Agent ${app.status.agent}.` : 'Connected. The agent is off: build slop with cargo build -p slop.', 'ok');
     renderRail();
@@ -107,9 +109,11 @@ async function refreshStatus() {
 
 function onServer(m) {
   if (m.type === 'bench') return bench.add(m.line);
+  if (m.type === 'mcp') return mcpDrawer.onMcpEvent(m);
   if (m.type === 'error') return addChat('error', m.message);
   if (m.type === 'files' || m.type === 'check') return onApplied(m);
   if (m.type !== 'agent' || !m.event) return;
+  if (m.event.source === 'remote_mcp') mcpDrawer.onRemoteToolEvent(m);
   const id = m.project ?? app.projectId;
   const chat = chatOf(id);
   const before = chat.results;
@@ -118,8 +122,9 @@ function onServer(m) {
   if (id !== app.projectId) return;
   if (chat.results !== before) renderRail();
   // A turn may have written files: a spec, generated logic, a build. The panel is drawn again only when
-  // the turn ends, or when a tool of the shown stage passed. So a person who reads it is not disturbed.
+  // the turn ends, when a remote MCP tool finishes, or when a tool of the shown stage passed.
   if (m.event.type === 'turn_end') loadProject();
+  else if (m.event.type === 'tool_result' && m.event.source === 'remote_mcp') loadProject({ panel: true });
   else if (m.event.type === 'tool_result' && m.event.ok) loadProject({ panel: before.calls[m.event.id]?.stage === app.shown });
 }
 
@@ -207,15 +212,29 @@ const bench = createBenchView({
   load: async () => (await app.link.request({ type: 'bench_log' })).lines,
 });
 
+const mcpDrawer = createMcpDrawer({
+  pill: $('mcp-pill'),
+  drawer: $('mcp-drawer'),
+  getOrigin: () => location.origin,
+  getProjectId: () => app.projectId,
+});
+
 const LOADERS = {
   larp: () => bench.show(app.status.bench),
   async diagram() {
     const list = await api('/api/diagrams');
     const v = list.length ? await viz() : null;
+    const nodeNames = [...(app.project?.nodes ?? []).map((n) => n.name), ...(app.project?.bench ? ['bench'] : [])];
     return diagramFigures(list.map((d) => {
       const r = v.render(d.dot, { format: 'svg' });
       return { ...d, svg: r.status === 'success' ? r.output : null, errors: r.errors };
-    }));
+    }), {
+      nodeNames,
+      onInspectLogic: (node) => {
+        app.logicNode = node;
+        select('logic');
+      },
+    });
   },
   spec: async () => specPanel(await api('/api/spec')),
   async logic() {
@@ -430,6 +449,7 @@ async function start() {
   $('project').addEventListener('change', (ev) => {
     app.projectId = ev.target.value;
     Object.assign(app, { project: null, disk: null, loadError: null, logicNode: null });
+    mcpDrawer.refresh();
     renderChatState();
     renderRail();
     $('panel-body').replaceChildren(h('p', { class: 'empty' }, 'Loading.'));
