@@ -336,6 +336,13 @@ fn source_path(project: &Project, source: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// `path` relative to the project root when it lies inside it, as
+/// `Project::spec` gives it. A canonical path starts with `\\?\` on Windows.
+/// Quint joins an import to it with `/`, and such a path cannot be opened.
+fn from_root<'a>(project: &Project, path: &'a Path) -> &'a Path {
+    path.strip_prefix(&project.root).unwrap_or(path)
+}
+
 /// The logic of the trace's own spec must follow the whole trace, or the
 /// input rules or the generator are wrong. Without that check a bug would
 /// read as PASS.
@@ -350,7 +357,7 @@ fn own_logic(
     path: &Path,
     quiet_stdout: bool,
 ) -> Result<Replayed> {
-    let own = replay(project, quint, path, node, lang, trace)?;
+    let own = replay(project, quint, from_root(project, path), node, lang, trace)?;
     if let Some((k, fields)) = &own.divergence {
         if !quiet_stdout {
             print_difference(trace, *k, fields);
@@ -422,7 +429,7 @@ fn same_inputs(
             if Some(&path) == project.root.join(spec).canonicalize().ok().as_ref() {
                 return Ok(());
             }
-            read = replay(project, quint, &path, node, lang, trace)?;
+            read = replay(project, quint, from_root(project, &path), node, lang, trace)?;
             if read.divergence.is_some() {
                 if in_trace {
                     return Ok(());
