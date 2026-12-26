@@ -201,9 +201,15 @@ pub enum ReportCmd {
         /// Board base MAC address [default: from out/boards.json]
         #[arg(long, value_name = "MAC")]
         chip_id: Option<String>,
-        /// Trace outcome `<id>:<pass|fail>:<steps>[:<divergence>]` (repeatable)
+        /// Trace outcome `<id>:<pass|fail>:<steps>[:<divergence>][:<test_level>]` (repeatable)
         #[arg(long = "trace", value_name = "SPEC")]
         traces: Vec<String>,
+        /// Something not covered by this report (repeatable)
+        #[arg(long = "not-tested", value_name = "TEXT")]
+        not_tested: Vec<String>,
+        /// Known risk carried by this build (repeatable)
+        #[arg(long = "known-risk", value_name = "TEXT")]
+        known_risks: Vec<String>,
     },
     /// Check a signed report
     Verify {
@@ -375,6 +381,8 @@ fn run(cli: &Cli) -> Result<()> {
                 out,
                 chip_id,
                 traces,
+                not_tested,
+                known_risks,
             } => report::run_sign(
                 cli.config.as_deref(),
                 &report::SignArgs {
@@ -383,6 +391,8 @@ fn run(cli: &Cli) -> Result<()> {
                     out: out.as_deref(),
                     chip_id: chip_id.as_deref(),
                     traces,
+                    not_tested,
+                    known_risks,
                 },
             ),
             ReportCmd::Verify { file, node, pubkey } => report::run_verify(

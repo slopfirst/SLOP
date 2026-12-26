@@ -806,7 +806,9 @@ The server signs one JSON object per board. Keys are sorted. No extra whitespace
 | `quint_version`, `idf_version`, `rustc_version`, `gen_version` | Tool versions. `rustc_version` only for Rust nodes. `gen_version` is the generator version from the first line of the generated file. |
 | `invariants` | List of `{ name, result }`. |
 | `proof` | Optional. `{ backend, spec, invariant, scope, result, beta, spec_sha256 }`. `backend` is `veil`. `spec` and `scope` state what the proof covers. `result` is `proved` or `not_proved`; a `skipped` record is left out. `beta` is `true`. A `spec_sha256` that differs from the current spec and proof files marks the proof stale. |
-| `traces` | List of `{ id, result, steps, divergence }`. `result` is `pass` or `fail`. |
+| `traces` | List of `{ id, result, steps, divergence, test_level? }`. `result` is `pass` or `fail`. `test_level` is optional: `model`, `emulator`, `dev_board`, or `made_board`. |
+| `not_tested` | Optional list of strings naming what was not tested. Left out when empty. |
+| `known_risks` | Optional list of strings naming known risks. Left out when empty. |
 | `verdict` | `pass` only if every trace passes. |
 | `key_id`, `signature` | Ed25519 signature over the canonical JSON. |
 
@@ -880,7 +882,6 @@ Answer a question in the issue that touches it, then remove it here.
 11. `slop ui` (planned): one local page served by the CLI, for many fast iterations by developers and end users. It shows each stage as done, stale or blocked, with its test level. It flashes and tests boards and holds the agent chat with the SLOP tools and skills. No hosted app and no separate download.
 12. Board view (planned): an interactive 3D view of the board from the KiCad files. A click sends the agent structured context: reference, footprint, pad, net and test point. Never a screenshot. How does it share data with the KiCad plugin?
 13. Starter kit (planned): a simple SLOP test board with an ESP32, a logic analyzer input and relays or isolated switches. It replaces the Waveshare bench for fault injection. Which analyzer chip, and how many channels?
-14. The report has no test level per trace, no list of what was not tested and no known risks. Adding them is a v0 change.
 
 ## Commits and pull requests
 

@@ -30,6 +30,20 @@ pub struct SignArgs<'a> {
     pub out: Option<&'a Path>,
     pub chip_id: Option<&'a str>,
     pub traces: &'a [String],
+    pub not_tested: &'a [String],
+    pub known_risks: &'a [String],
+}
+
+/// Test level reached by a trace result.
+/// Values match the AGENTS.md test level labels: a result never claims a
+/// higher level than it reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestLevel {
+    Model,
+    Emulator,
+    DevBoard,
+    MadeBoard,
 }
 
 /// Arguments for `slop report verify`.
@@ -61,6 +75,8 @@ pub struct TraceResult {
     pub result: String,
     pub steps: usize,
     pub divergence: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_level: Option<TestLevel>,
 }
 
 /// Signed report payload (without the `signature` field).
@@ -87,6 +103,10 @@ pub struct ReportPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof: Option<ProofRecord>,
     pub traces: Vec<TraceResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_tested: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_risks: Vec<String>,
     pub verdict: String,
     pub key_id: String,
 }
@@ -174,6 +194,8 @@ pub fn run_sign(config: Option<&Path>, args: &SignArgs<'_>) -> Result<()> {
         .iter()
         .map(|raw| parse_trace_arg(raw))
         .collect::<Result<Vec<_>>>()?;
+    let not_tested = normalize_notes("--not-tested", args.not_tested)?;
+    let known_risks = normalize_notes("--known-risk", args.known_risks)?;
     let verdict = compute_verdict(&traces);
 
     let key_path = resolve_private_key_path(args.key)?;
@@ -207,6 +229,8 @@ pub fn run_sign(config: Option<&Path>, args: &SignArgs<'_>) -> Result<()> {
         }],
         proof,
         traces,
+        not_tested,
+        known_risks,
         verdict,
         key_id,
     };
@@ -361,11 +385,34 @@ fn compute_verdict(traces: &[TraceResult]) -> String {
     }
 }
 
+fn parse_test_level(raw: &str) -> Result<TestLevel> {
+    match raw {
+        "model" => Ok(TestLevel::Model),
+        "emulator" => Ok(TestLevel::Emulator),
+        "dev_board" => Ok(TestLevel::DevBoard),
+        "made_board" => Ok(TestLevel::MadeBoard),
+        other => bail!(
+            "invalid test level `{other}` (expected model, emulator, dev_board, or made_board)"
+        ),
+    }
+}
+
+fn normalize_notes(flag: &str, items: &[String]) -> Result<Vec<String>> {
+    items
+        .iter()
+        .map(|s| {
+            let trimmed = s.trim();
+            ensure!(!trimmed.is_empty(), "{flag} value must not be empty");
+            Ok(trimmed.to_string())
+        })
+        .collect()
+}
+
 fn parse_trace_arg(raw: &str) -> Result<TraceResult> {
     let parts: Vec<&str> = raw.split(':').collect();
     ensure!(
-        parts.len() == 3 || parts.len() == 4,
-        "trace `{raw}` must be `<id>:<pass|fail>:<steps>[:<divergence>]`"
+        (3..=5).contains(&parts.len()),
+        "trace `{raw}` must be `<id>:<pass|fail>:<steps>[:<divergence>][:<test_level>]`"
     );
     let id = parts[0].trim();
     ensure!(!id.is_empty(), "trace id must not be empty");
@@ -378,7 +425,7 @@ fn parse_trace_arg(raw: &str) -> Result<TraceResult> {
         .trim()
         .parse()
         .with_context(|| format!("invalid trace step count `{}`", parts[2]))?;
-    let divergence = if parts.len() == 4 && !parts[3].trim().is_empty() {
+    let divergence = if parts.len() >= 4 && !parts[3].trim().is_empty() {
         Some(
             parts[3]
                 .trim()
@@ -388,11 +435,17 @@ fn parse_trace_arg(raw: &str) -> Result<TraceResult> {
     } else {
         None
     };
+    let test_level = if parts.len() == 5 && !parts[4].trim().is_empty() {
+        Some(parse_test_level(parts[4].trim())?)
+    } else {
+        None
+    };
     Ok(TraceResult {
         id: id.to_string(),
         result: result.to_string(),
         steps,
         divergence,
+        test_level,
     })
 }
 
@@ -739,7 +792,10 @@ mod tests {
                 result: "pass".to_string(),
                 steps: 12,
                 divergence: Some(4),
+                test_level: Some(TestLevel::DevBoard),
             }],
+            not_tested: vec!["OTA power loss".to_string()],
+            known_risks: vec!["32-bit now_ms wraps after 24.8 days".to_string()],
             verdict: "pass".to_string(),
             key_id: key_fingerprint(key),
         }
