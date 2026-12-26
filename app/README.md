@@ -62,6 +62,26 @@ claude mcp add --transport http slop "https://app.slopfirst.com/mcp" \
 - `GET /mcp` with `Accept: text/event-stream` and `Mcp-Session-Id` streams server-initiated JSON-RPC notifications over SSE.
 - `DELETE /mcp` with `Mcp-Session-Id` terminates the session and kills its `slop mcp` process group.
 - Every remote `tools/call` and its result are published live to the web UI over `/ws`, updating the stage rail, Remote MCP activity feed, diagrams, spec, and generated logic in real time.
+- `GET /healthz` returns `200 {"ok":true}` without authentication for container and PaaS liveness checks.
+
+### Remote deploy (Docker / Fly.io)
+
+Build and run locally with Docker from the repo root:
+
+```sh
+docker build -f app/Dockerfile -t slop-app .
+docker run --rm -p 5173:5173 \
+  -e SLOP_TOKEN="$(openssl rand -hex 32)" \
+  -e SLOP_PUBLIC_HOSTS="app.slopfirst.com" \
+  slop-app
+```
+
+Or deploy on Fly.io using [app/fly.toml](fly.toml) (never commit `SLOP_TOKEN`):
+
+```sh
+fly secrets set SLOP_TOKEN="$(openssl rand -hex 32)" -c app/fly.toml
+fly deploy -c app/fly.toml
+```
 
 ## Agent
 
