@@ -106,6 +106,9 @@ test('every route refuses a request with no token', async (t) => {
 
 test('with the token every route answers', async (t) => {
   const { app } = await setup(t);
+  const health = await get(app, '/healthz');
+  assert.equal(health.status, 200);
+  assert.deepEqual(JSON.parse(health.body), { ok: true });
   const index = await get(app, '/', AUTH);
   assert.equal(index.status, 200);
   assert.match(index.body, /SLOP/);

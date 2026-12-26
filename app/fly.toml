@@ -1,0 +1,35 @@
+# Fly.io deployment config for the SLOP Remote MCP + live web UI.
+# Deploy from the repository root:
+#   fly secrets set SLOP_TOKEN="$(openssl rand -hex 32)"
+#   fly deploy -c app/fly.toml
+
+app = "slop-app"
+primary_region = "gru"
+
+[build]
+  dockerfile = "app/Dockerfile"
+
+[env]
+  HOST = "0.0.0.0"
+  PORT = "5173"
+  SLOP_PUBLIC_HOSTS = "slop-app.fly.dev,app.slopfirst.com"
+  SLOP_MCP_MAX_SESSIONS = "8"
+
+[http_service]
+  internal_port = 5173
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/healthz"
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1

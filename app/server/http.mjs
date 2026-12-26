@@ -175,6 +175,10 @@ export async function startAppServer({ hub, publicDir, api = {}, streams = {}, m
     const url = parseUrl(req);
     const head = req.method === 'HEAD';
     if (!url) return send(res, 400, 'bad request\n');
+    // Container/PaaS liveness probe: no auth, no internal state leaked.
+    if (url.pathname === '/healthz' && (req.method === 'GET' || head)) {
+      return send(res, 200, head ? '' : '{"ok":true}', JSON_TYPE);
+    }
     const hostHeader = typeof req.headers.host === 'string' ? req.headers.host.toLowerCase() : '';
     if (!allowedHosts.has(hostHeader)) return send(res, 403, 'forbidden host\n');
     if (mcp && url.pathname === '/mcp') {

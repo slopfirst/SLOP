@@ -1,0 +1,10 @@
+.git
+.github
+.githooks
+target
+out
+node_modules
+app/node_modules
+**/build
+**/*.log
+.DS_Store
