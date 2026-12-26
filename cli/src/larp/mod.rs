@@ -96,16 +96,22 @@ pub struct Summary {
     pub compared_nodes: BTreeSet<String>,
     pub expected_nodes: BTreeSet<String>,
     pub first_divergence: Option<(usize, BTreeSet<String>)>,
+    /// Nodes that reported a valid `ev:"fw"` SHA-256 (matching `out/<node>/manifest.json` when present).
+    pub verified_firmware: BTreeMap<String, String>,
 }
 
-/// Timing and sync knobs for `run_with_link`.
-#[derive(Debug, Clone, Copy)]
+/// Timing, sync, and firmware verification knobs for `run_with_link`.
+#[derive(Debug, Clone)]
 pub struct RunOptions {
     pub stall_timeout: Duration,
     pub ack_timeout: Duration,
     pub startup_timeout: Duration,
     pub clear_timeout: Duration,
     pub overrun_slack: Duration,
+    /// Expected app `firmware_sha256` per node (from `out/<node>/manifest.json`).
+    pub expected_firmware: BTreeMap<String, String>,
+    /// Fail with `NoVerdict` unless every manifest node reports a matching `ev:"fw"`.
+    pub require_firmware_match: bool,
 }
 
 impl Default for RunOptions {
@@ -116,6 +122,8 @@ impl Default for RunOptions {
             startup_timeout: STARTUP_TIMEOUT,
             clear_timeout: CLEAR_TIMEOUT,
             overrun_slack: Duration::from_secs(30),
+            expected_firmware: BTreeMap::new(),
+            require_firmware_match: false,
         }
     }
 }
@@ -126,6 +134,7 @@ pub fn run_cli(
     spec_override: Option<&Path>,
     trace_arg: PathBuf,
     bench_port: String,
+    require_firmware_match: bool,
 ) -> Result<()> {
     let project = Project::load(config)?;
     let spec = project.spec(spec_override)?;
@@ -168,8 +177,19 @@ pub fn run_cli(
         })?)
     };
 
+    let expected_firmware = if bench_port != "fake" || require_firmware_match {
+        load_expected_firmware_hashes(&project.root, &expected_nodes)?
+    } else {
+        BTreeMap::new()
+    };
+
     let log_path = serial_log_path(&project.root, &script_path);
     let stop = install_ctrlc_flag();
+    let opts = RunOptions {
+        expected_firmware,
+        require_firmware_match,
+        ..RunOptions::default()
+    };
     let summary = run_with_link(
         link.as_mut(),
         &script,
@@ -177,7 +197,7 @@ pub fn run_cli(
         &expected_nodes,
         &host,
         &log_path,
-        RunOptions::default(),
+        opts,
         &stop,
     )?;
 
@@ -238,6 +258,8 @@ pub fn run_with_link(
         last_bench_t: None,
         anchor: None,
         judge: Judge::new(modes),
+        expected_firmware: opts.expected_firmware.clone(),
+        verified_firmware: BTreeMap::new(),
     };
 
     let result = drive_session(
@@ -247,7 +269,7 @@ pub fn run_with_link(
         script,
         expected_nodes,
         host,
-        opts,
+        &opts,
         stop,
     );
 
@@ -283,6 +305,8 @@ struct SessionState {
     last_bench_t: Option<i64>,
     anchor: Option<i64>,
     judge: Judge,
+    expected_firmware: BTreeMap<String, String>,
+    verified_firmware: BTreeMap<String, String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -293,7 +317,7 @@ fn drive_session(
     script: &Script,
     expected_nodes: &[String],
     host: &HostExpectation,
-    opts: RunOptions,
+    opts: &RunOptions,
     stop: &AtomicBool,
 ) -> Result<Summary> {
     let run_start = Instant::now();
@@ -452,7 +476,30 @@ fn drive_session(
         step_outcomes.push((step.i, step.t_ms, outcome));
     }
 
-    evaluate(script, host, &step_outcomes)
+    if opts.require_firmware_match {
+        for node in expected_nodes {
+            if !state.expected_firmware.contains_key(node) {
+                return Err(exit::error(
+                    exit::Code::NoVerdict,
+                    format!(
+                        "missing build manifest out/{node}/manifest.json for --require-firmware-match; run `slop build {node}` first"
+                    ),
+                ));
+            }
+            if !state.verified_firmware.contains_key(node) {
+                return Err(exit::error(
+                    exit::Code::NoVerdict,
+                    format!(
+                        "board `{node}` did not report its firmware_sha256 (`ev:\"fw\"`) during LARP"
+                    ),
+                ));
+            }
+        }
+    }
+
+    let mut summary = evaluate(script, host, &step_outcomes)?;
+    summary.verified_firmware = state.verified_firmware.clone();
+    Ok(summary)
 }
 
 /// Evaluates judged step outcomes against `host` using the named verdict table
@@ -542,6 +589,7 @@ pub fn evaluate(
         compared_nodes,
         expected_nodes,
         first_divergence: first_divergence.map(|(i, _, nodes)| (i, nodes)),
+        verified_firmware: BTreeMap::new(),
     })
 }
 
@@ -672,13 +720,85 @@ fn read_event(
         ));
     }
     state.last_bench_t = Some(t);
+    if let Event::Fw { node, sha256, .. } = &ev {
+        verify_reported_firmware(state, node, sha256)?;
+    }
     state.judge.observe(&ev);
     Ok(Some(ev))
 }
 
+fn normalize_sha256(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(trimmed.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn verify_reported_firmware(state: &mut SessionState, node: &str, raw_sha256: &str) -> Result<()> {
+    let actual = normalize_sha256(raw_sha256).ok_or_else(|| {
+        exit::error(
+            exit::Code::NoVerdict,
+            format!("board `{node}` reported invalid firmware_sha256 `{raw_sha256}`"),
+        )
+    })?;
+    if let Some(expected) = state.expected_firmware.get(node)
+        && expected != &actual
+    {
+        return Err(exit::error(
+            exit::Code::NoVerdict,
+            format!(
+                "board `{node}` is running firmware `{actual}`, expected `{expected}` from out/{node}/manifest.json. Flash the board first"
+            ),
+        ));
+    }
+    state.verified_firmware.insert(node.to_string(), actual);
+    Ok(())
+}
+
+/// Reads `images[role == "app"].sha256` from `out/<node>/manifest.json` for each
+/// node that has a build manifest on disk.
+pub fn load_expected_firmware_hashes(
+    root: &Path,
+    nodes: &[String],
+) -> Result<BTreeMap<String, String>> {
+    let mut out = BTreeMap::new();
+    for node in nodes {
+        let path = root.join("out").join(node).join("manifest.json");
+        let text = match fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => {
+                return Err(err).with_context(|| format!("cannot read {}", path.display()));
+            }
+        };
+        let value: serde_json::Value = serde_json::from_str(&text)
+            .with_context(|| format!("invalid JSON in {}", path.display()))?;
+        let app_sha = value
+            .get("images")
+            .and_then(|v| v.as_array())
+            .and_then(|imgs| {
+                imgs.iter()
+                    .find(|img| img.get("role").and_then(|r| r.as_str()) == Some("app"))
+            })
+            .and_then(|img| img.get("sha256"))
+            .and_then(|s| s.as_str())
+            .and_then(normalize_sha256);
+        if let Some(sha) = app_sha {
+            out.insert(node.clone(), sha);
+        }
+    }
+    Ok(out)
+}
+
 fn is_bench_frame(ev: &Event) -> bool {
     match ev {
-        Event::Plant { .. } | Event::Ack { .. } | Event::Fault { .. } | Event::Relay { .. } => true,
+        Event::Plant { .. }
+        | Event::Ack { .. }
+        | Event::Fault { .. }
+        | Event::Relay { .. }
+        | Event::Fw { .. } => true,
         Event::Msg { src, .. } => src == "bench",
     }
 }
@@ -923,6 +1043,26 @@ fn print_summary(summary: &Summary, host: &HostExpectation, log_path: &Path) {
     if let Some((exp_i, exp_node)) = &host.divergence {
         println!("host replay expects divergence at step {exp_i} on {exp_node}");
     }
+    let unverified_fw: Vec<&str> = summary
+        .expected_nodes
+        .iter()
+        .filter(|n| !summary.verified_firmware.contains_key(n.as_str()))
+        .map(String::as_str)
+        .collect();
+    if !summary.verified_firmware.is_empty() {
+        let verified: Vec<String> = summary
+            .verified_firmware
+            .iter()
+            .map(|(n, h)| format!("{n}={}", &h[..12]))
+            .collect();
+        println!("firmware verified: {}", verified.join(", "));
+    }
+    if !unverified_fw.is_empty() {
+        println!(
+            "note: firmware_sha256 not reported by boards: {}",
+            unverified_fw.join(", ")
+        );
+    }
     println!(
         "compared: {} fields across {}/{} steps",
         summary.compared_fields, summary.compared_steps, summary.judged_steps
@@ -1082,6 +1222,8 @@ mod tests {
             startup_timeout: Duration::from_secs(2),
             clear_timeout: Duration::from_millis(100),
             overrun_slack: Duration::from_secs(2),
+            expected_firmware: BTreeMap::new(),
+            require_firmware_match: false,
         }
     }
 
@@ -1376,5 +1518,141 @@ mod tests {
         assert_eq!(exit::code(&err), exit::Code::NoVerdict);
         assert!(err.to_string().contains("sensor_break"));
         assert!(err.to_string().contains("step 2"));
+    }
+
+    #[test]
+    fn firmware_hash_match_is_recorded_and_mismatch_or_missing_fails_with_no_verdict() {
+        let good_ctrl = "a".repeat(64);
+        let good_tank = "b".repeat(64);
+        let good_cist = "c".repeat(64);
+        let bad_ctrl = "f".repeat(64);
+
+        let expected = BTreeMap::from([
+            ("controller".to_string(), good_ctrl.clone()),
+            ("tank".to_string(), good_tank.clone()),
+            ("cistern".to_string(), good_cist.clone()),
+        ]);
+
+        let make_lines = |ctrl_hash: &str| {
+            let mut lines = vec![
+                format!(r#"@L {{"t":750,"ev":"fw","node":"controller","sha256":"{ctrl_hash}"}}"#),
+                format!(r#"@L {{"t":760,"ev":"fw","node":"tank","sha256":"{good_tank}"}}"#),
+                format!(r#"@L {{"t":770,"ev":"fw","node":"cistern","sha256":"{good_cist}"}}"#),
+            ];
+            lines.extend(startup_lines());
+            lines.extend([
+                r#"@L {"t":1100,"ev":"msg","src":"controller","dst":"bench","type":"STATE","seq":2,"val":1,"act":"fwd"}"#.into(),
+                r#"@L {"t":1100,"ev":"msg","src":"controller","dst":"bench","type":"PUMP_CMD","seq":3,"val":1,"act":"fwd"}"#.into(),
+                r#"@L {"t":1200,"ev":"msg","src":"controller","dst":"bench","type":"PUMP_CMD","seq":4,"val":1,"act":"fwd"}"#.into(),
+                r#"@L {"t":1300,"ev":"msg","src":"controller","dst":"bench","type":"PUMP_CMD","seq":5,"val":1,"act":"fwd"}"#.into(),
+                r#"@L {"t":1400,"ev":"plant","tank":450,"cistern":950,"pump":true}"#.into(),
+            ]);
+            lines
+        };
+
+        let dir = tempdir().unwrap();
+        let nodes = vec!["controller".into(), "tank".into(), "cistern".into()];
+        let host = HostExpectation {
+            counterexample: true,
+            divergence: None,
+        };
+        let stop = AtomicBool::new(false);
+
+        // 1. All matching with require_firmware_match=true -> passes and records verified hashes.
+        let mut opts_ok = fast_opts();
+        opts_ok.expected_firmware = expected.clone();
+        opts_ok.require_firmware_match = true;
+        let mut link_ok = FakeLink::new(make_lines(&good_ctrl));
+        let summary = run_with_link(
+            &mut link_ok,
+            &demo_script(),
+            demo_modes(),
+            &nodes,
+            &host,
+            &dir.path().join("ok.log"),
+            opts_ok,
+            &stop,
+        )
+        .unwrap();
+        assert_eq!(summary.verified_firmware, expected);
+
+        // 2. Mismatched controller hash -> immediate NoVerdict naming both hashes.
+        let mut opts_mismatch = fast_opts();
+        opts_mismatch.expected_firmware = expected.clone();
+        let mut link_bad = FakeLink::new(make_lines(&bad_ctrl));
+        let err = run_with_link(
+            &mut link_bad,
+            &demo_script(),
+            demo_modes(),
+            &nodes,
+            &host,
+            &dir.path().join("bad.log"),
+            opts_mismatch,
+            &stop,
+        )
+        .unwrap_err();
+        assert_eq!(exit::code(&err), exit::Code::NoVerdict);
+        assert!(err.to_string().contains(&bad_ctrl), "{err}");
+        assert!(err.to_string().contains(&good_ctrl), "{err}");
+
+        // 3. Missing ev:"fw" with require_firmware_match=true -> NoVerdict.
+        let mut opts_req = fast_opts();
+        opts_req.expected_firmware = expected;
+        opts_req.require_firmware_match = true;
+        let mut lines_no_fw = startup_lines();
+        lines_no_fw.extend([
+            r#"@L {"t":1100,"ev":"msg","src":"controller","dst":"bench","type":"STATE","seq":2,"val":1,"act":"fwd"}"#.into(),
+            r#"@L {"t":1100,"ev":"msg","src":"controller","dst":"bench","type":"PUMP_CMD","seq":3,"val":1,"act":"fwd"}"#.into(),
+            r#"@L {"t":1200,"ev":"msg","src":"controller","dst":"bench","type":"PUMP_CMD","seq":4,"val":1,"act":"fwd"}"#.into(),
+            r#"@L {"t":1300,"ev":"msg","src":"controller","dst":"bench","type":"PUMP_CMD","seq":5,"val":1,"act":"fwd"}"#.into(),
+            r#"@L {"t":1400,"ev":"plant","tank":450,"cistern":950,"pump":true}"#.into(),
+        ]);
+        let mut link_no_fw = FakeLink::new(lines_no_fw);
+        let err_missing = run_with_link(
+            &mut link_no_fw,
+            &demo_script(),
+            demo_modes(),
+            &nodes,
+            &host,
+            &dir.path().join("missing.log"),
+            opts_req,
+            &stop,
+        )
+        .unwrap_err();
+        assert_eq!(exit::code(&err_missing), exit::Code::NoVerdict);
+        assert!(
+            err_missing.to_string().contains("did not report"),
+            "{err_missing}"
+        );
+    }
+
+    #[test]
+    fn load_expected_firmware_hashes_reads_app_sha256_and_skips_missing() {
+        let dir = tempdir().unwrap();
+        let ctrl_dir = dir.path().join("out/controller");
+        fs::create_dir_all(&ctrl_dir).unwrap();
+        let sha = "A".repeat(64);
+        fs::write(
+            ctrl_dir.join("manifest.json"),
+            serde_json::json!({
+                "images": [
+                    { "role": "bootloader", "sha256": "0".repeat(64) },
+                    { "role": "app", "sha256": sha }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let loaded = load_expected_firmware_hashes(
+            dir.path(),
+            &["controller".to_string(), "tank".to_string()],
+        )
+        .unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(
+            loaded.get("controller").map(String::as_str),
+            Some("a".repeat(64).as_str())
+        );
     }
 }

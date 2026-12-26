@@ -139,6 +139,9 @@ pub enum Cmd {
         /// Serial port of the bench board
         #[arg(long, value_name = "PORT")]
         bench: String,
+        /// Fail with no_verdict unless every manifest node reports a matching firmware_sha256
+        #[arg(long)]
+        require_firmware_match: bool,
     },
     /// Tokens and estimated cost of agent sessions, per audit and audit round
     Usage(usage::UsageArgs),
@@ -355,11 +358,16 @@ fn run(cli: &Cli) -> Result<()> {
                 *json,
             ),
         },
-        Cmd::Larp { trace, bench } => larp::run_cli(
+        Cmd::Larp {
+            trace,
+            bench,
+            require_firmware_match,
+        } => larp::run_cli(
             cli.config.as_deref(),
             cli.spec.as_deref(),
             trace.clone(),
             bench.clone(),
+            *require_firmware_match,
         ),
         Cmd::Usage(args) => usage::run(args),
         Cmd::Ota {

@@ -54,6 +54,12 @@ pub enum Event {
         ch: i32,
         on: bool,
     },
+    /// Firmware SHA-256 reported by a board or the bench.
+    Fw {
+        t: i64,
+        node: String,
+        sha256: String,
+    },
 }
 
 impl Event {
@@ -63,7 +69,8 @@ impl Event {
             | Event::Plant { t, .. }
             | Event::Ack { t, .. }
             | Event::Fault { t, .. }
-            | Event::Relay { t, .. } => *t,
+            | Event::Relay { t, .. }
+            | Event::Fw { t, .. } => *t,
         }
     }
 }
@@ -292,6 +299,20 @@ mod tests {
                 t: 1300,
                 ch: 3,
                 on: true,
+            })
+        );
+
+        let fw_hash = "a".repeat(64);
+        let fw = parse_line(&format!(
+            r#"@L {{"t":1310,"ev":"fw","node":"controller","sha256":"{fw_hash}"}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            fw,
+            Some(Event::Fw {
+                t: 1310,
+                node: "controller".into(),
+                sha256: fw_hash,
             })
         );
     }
