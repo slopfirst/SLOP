@@ -138,4 +138,5 @@ test("plugin manifests and marketplace point at plugins/slop with valid metadata
   assert.equal(marketplace.plugins[0].name, "slopfirst");
   assert.equal(marketplace.plugins[0].source, "./plugins/slop");
   assert.deepEqual(rootMcp.mcpServers.slop, { command: "slop", args: ["mcp"] });
+  assert.deepEqual(marketplace.plugins[0].mcpServers, rootMcp.mcpServers);
 });
