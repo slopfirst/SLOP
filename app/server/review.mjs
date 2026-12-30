@@ -18,6 +18,8 @@ function sendJson(res, status, value) {
     'content-type': JSON_TYPE,
     'content-length': Buffer.byteLength(body),
     'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
   });
   res.end(body);
 }
@@ -26,16 +28,25 @@ function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let bytes = 0;
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
     req.on('data', (chunk) => {
+      if (settled) return;
       bytes += chunk.length;
       if (bytes > MAX_BODY_BYTES) {
-        reject(Object.assign(new Error('request body too large'), { status: 413 }));
-        req.destroy();
+        fail(Object.assign(new Error('request body too large'), { status: 413 }));
+        req.resume();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       const raw = Buffer.concat(chunks).toString('utf8').trim();
       if (!raw) return reject(Object.assign(new Error('JSON body required'), { status: 400 }));
       try {
@@ -48,7 +59,10 @@ function readJsonBody(req) {
         reject(Object.assign(new Error('invalid JSON body'), { status: 400 }));
       }
     });
-    req.on('error', () => reject(Object.assign(new Error('request aborted'), { status: 400 })));
+    req.on('error', () => fail(Object.assign(new Error('request aborted'), { status: 400 })));
+    req.on('close', () => {
+      if (!req.complete) fail(Object.assign(new Error('request aborted'), { status: 400 }));
+    });
   });
 }
 
@@ -173,7 +187,9 @@ export function createReviewService({ hub, projects, defaultWaitTimeoutMs = DEFA
       throw Object.assign(new Error('verdict must be "approve" or "request_changes"'), { status: 400 });
     }
     const st = stateOf(projectId);
-    const matchesPending = st.pending && (!body.id || body.id === st.pending.id);
+    // Only resolve an active pending review when the caller explicitly names its id, so a manual
+    // standalone review can never accidentally approve an unseen agent request.
+    const matchesPending = Boolean(st.pending && typeof body.id === 'string' && body.id === st.pending.id);
     const review = matchesPending ? st.pending : null;
     const decision = {
       id: review?.id ?? (typeof body.id === 'string' && body.id ? body.id : randomUUID()),
@@ -219,6 +235,7 @@ export function createReviewService({ hub, projects, defaultWaitTimeoutMs = DEFA
         const review = openReview(p.id, body);
         const shouldWait = body.wait === true || url.searchParams.get('wait') === '1';
         if (!shouldWait) return sendJson(res, 200, { review });
+        if (res.destroyed || res.writableEnded) return;
         const ac = new AbortController();
         res.on('close', () => {
           if (!res.writableEnded) ac.abort();

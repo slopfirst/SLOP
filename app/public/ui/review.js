@@ -11,6 +11,7 @@ export function createReviewDrawer({ pill, drawer, api, request, onOpenTrace, on
   let lastDecision = null;
   let statusText = '';
   let submitting = false;
+  let loadSeq = 0;
 
   const targetInput = h('input', { type: 'text', placeholder: 'Target (e.g. invariant safe, controller.qnt:42, step 4)' });
   const noteInput = h('input', { type: 'text', placeholder: 'Annotation note…' });
@@ -42,18 +43,20 @@ export function createReviewDrawer({ pill, drawer, api, request, onOpenTrace, on
     }
     submitting = true;
     statusText = 'Sending decision…';
+    const submittedId = pending?.id;
+    const submittedTitle = pending?.title ?? 'Spec & trace review';
     draw();
     try {
       const res = await request({
         type: 'review_decision',
-        id: pending?.id,
-        title: pending?.title ?? 'Spec & trace review',
+        id: submittedId,
+        title: submittedTitle,
         verdict,
         comment,
         annotations: [...annotations],
       });
-      lastDecision = res?.decision ?? { title: pending?.title ?? 'Spec & trace review', verdict, comment, annotations: [...annotations] };
-      pending = null;
+      lastDecision = res?.decision ?? { title: submittedTitle, verdict, comment, annotations: [...annotations] };
+      if (submittedId && pending?.id === submittedId) pending = null;
       annotations = [];
       commentInput.value = '';
       statusText = verdict === 'approve' ? 'Approved.' : 'Changes requested.';
@@ -135,7 +138,7 @@ export function createReviewDrawer({ pill, drawer, api, request, onOpenTrace, on
           navigator.clipboard?.writeText(md).then(() => {
             copyBtn.textContent = 'Copied';
             setTimeout(() => { copyBtn.textContent = 'Copy for agent'; }, 1400);
-          });
+          }).catch(() => {});
         },
       }, 'Copy for agent');
       blocks.push(h('div', { class: 'review-last' },
@@ -170,9 +173,25 @@ export function createReviewDrawer({ pill, drawer, api, request, onOpenTrace, on
   });
 
   return {
+    reset() {
+      loadSeq += 1;
+      pending = null;
+      history = [];
+      annotations = [];
+      lastDecision = null;
+      statusText = '';
+      submitting = false;
+      targetInput.value = '';
+      noteInput.value = '';
+      commentInput.value = '';
+      open = false;
+      draw();
+    },
     async load() {
+      const seq = ++loadSeq;
       try {
         const data = await api('/api/review');
+        if (seq !== loadSeq) return;
         pending = data.pending ?? null;
         history = data.history ?? [];
         if (pending) open = true;

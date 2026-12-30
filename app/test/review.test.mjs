@@ -94,7 +94,17 @@ test('review service supports blocking wait, decision broadcast, history, auth, 
   assert.equal(state.pending.trace, 'quint/traces/v1.itf.json');
   assert.ok(events.some((e) => e.type === 'review' && e.event === 'opened' && e.review.id === state.pending.id));
 
-  // Human submits a decision from the browser.
+  // A standalone manual decision (without id) must NEVER silently resolve an active pending review.
+  const orphanManual = await fetch(`${server.url}api/review/decision?project=thesis`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ title: 'Unrelated manual note', verdict: 'approve', comment: 'Should not touch pending.' }),
+  });
+  assert.equal(orphanManual.status, 200);
+  const stillPending = await (await fetch(`${server.url}api/review?project=thesis`, { headers: { authorization: `Bearer ${token}` } })).json();
+  assert.equal(stillPending.pending?.id, state.pending.id, 'pending review must remain open until its exact id is decided');
+
+  // Human submits a decision from the browser with the pending review id.
   const decRes = await fetch(`${server.url}api/review/decision?project=thesis`, {
     method: 'POST',
     headers: authHeaders,
@@ -106,6 +116,8 @@ test('review service supports blocking wait, decision broadcast, history, auth, 
     }),
   });
   assert.equal(decRes.status, 200);
+  assert.equal(decRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(decRes.headers.get('referrer-policy'), 'no-referrer');
 
   // The blocking POST /api/review resolves with the exact decision.
   const waitRes = await waitPromise;
@@ -125,6 +137,6 @@ test('review service supports blocking wait, decision broadcast, history, auth, 
   assert.equal(manualRes.status, 200);
   const after = await (await fetch(`${server.url}api/review?project=thesis`, { headers: { authorization: `Bearer ${token}` } })).json();
   assert.equal(after.pending, null);
-  assert.equal(after.history.length, 2);
+  assert.equal(after.history.length, 3);
   assert.equal(after.history[0].verdict, 'approve');
 });

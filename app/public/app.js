@@ -228,7 +228,7 @@ const reviewDrawer = createReviewDrawer({
   api,
   request,
   onOpenTrace: () => {
-    select('replay');
+    select('spec');
   },
   onSendToChat: (text) => {
     const input = $('chat-input');
@@ -489,6 +489,7 @@ async function start() {
     app.projectId = ev.target.value;
     Object.assign(app, { project: null, disk: null, loadError: null, logicNode: null });
     mcpDrawer.refresh();
+    reviewDrawer.reset();
     renderChatState();
     renderRail();
     $('panel-body').replaceChildren(h('p', { class: 'empty' }, 'Loading.'));
