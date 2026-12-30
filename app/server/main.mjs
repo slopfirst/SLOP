@@ -16,6 +16,8 @@ import { createProjectApi } from './project.mjs';
 import { createFlashApi } from './flash.mjs';
 import { createReportApi } from './report.mjs';
 import { createRemoteMcpService } from './mcp.mjs';
+import { createTraceApi } from './traces.mjs';
+import { createRunnerService } from './runner.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const cfg = readConfig({ env: process.env, root });
@@ -65,13 +67,20 @@ const mcp = createRemoteMcpService({
   idleTimeoutMs: cfg.mcpIdleTimeoutMs,
   requestTimeoutMs: cfg.mcpRequestTimeoutMs,
 });
+// Interactive pipeline runner so visitors can click Run check / gen / replay directly in the UI.
+const runner = createRunnerService({
+  hub,
+  projects: cfg.projects,
+  slopBin,
+  busy: (id) => pool?.busy(id) ?? false,
+});
 // The bench: the one serial port the backend opens (SLOP_BENCH_PORT). Opening it resets the bench.
 const bench = createBenchService({ hub, path: cfg.benchPort, open: openBenchSerial, ackTimeoutMs: cfg.benchAckTimeoutMs });
 await bench.start();
 
 let app;
 try {
-  app = await startAppServer({ hub, publicDir: cfg.publicDir, api: { ...createProjectApi({ projects: cfg.projects }), ...createFlashApi({ projects: cfg.projects }), ...createReportApi({ projects: cfg.projects }), ...apply.api }, streams: { '/api/bench/stream': bench.stream }, mcp: mcp.handler, publicHosts: cfg.publicHosts, host: cfg.host, port: cfg.port, token: cfg.token });
+  app = await startAppServer({ hub, publicDir: cfg.publicDir, api: { ...createProjectApi({ projects: cfg.projects }), ...createFlashApi({ projects: cfg.projects }), ...createReportApi({ projects: cfg.projects }), ...createTraceApi({ projects: cfg.projects }), ...apply.api }, streams: { '/api/bench/stream': bench.stream }, mcp: mcp.handler, publicHosts: cfg.publicHosts, host: cfg.host, port: cfg.port, token: cfg.token });
 } catch (err) {
   const why = err.code === 'EADDRINUSE' ? `port ${cfg.port} is in use: stop the other program, or set PORT` : err.message;
   console.error(`could not start the SLOP app: ${why}`);
@@ -93,6 +102,7 @@ async function shutdown(code) {
   if (closing) {
     pool?.killNow(); // a second Ctrl-C does not wait, and leaves no turn behind
     mcp.killNow();
+    runner.killNow();
     apply.killNow();
     process.exit(1);
   }
@@ -101,6 +111,7 @@ async function shutdown(code) {
   // SIGTERM for the process group of each turn, then SIGKILL for what is left.
   await pool?.close();
   await mcp.close();
+  await runner.close();
   await apply.close();
   await bench.close();
   await app.close();
@@ -113,6 +124,7 @@ function crash(err) {
   console.error(err);
   pool?.killNow();
   mcp?.killNow();
+  runner?.killNow();
   apply?.killNow();
   process.exit(1);
 }

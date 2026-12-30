@@ -11,6 +11,7 @@ import { parseProposals } from './lib/proposals.mjs';
 import { createBenchView } from './ui/bench.js';
 import { checkEntry, createProposalGroup } from './ui/proposals.js';
 import { createMcpDrawer } from './ui/mcp.js';
+import { createPipelineBar, createTraceExplorer } from './ui/trace.js';
 
 const WIDE = matchMedia('(min-width: 900px)');
 
@@ -124,7 +125,7 @@ function onServer(m) {
   // A turn may have written files: a spec, generated logic, a build. The panel is drawn again only when
   // the turn ends, when a remote MCP tool finishes, or when a tool of the shown stage passed.
   if (m.event.type === 'turn_end') loadProject();
-  else if (m.event.type === 'tool_result' && m.event.source === 'remote_mcp') loadProject({ panel: true });
+  else if (m.event.type === 'tool_result' && (m.event.source === 'remote_mcp' || m.event.source === 'web_ui')) loadProject({ panel: true });
   else if (m.event.type === 'tool_result' && m.event.ok) loadProject({ panel: before.calls[m.event.id]?.stage === app.shown });
 }
 
@@ -236,7 +237,26 @@ const LOADERS = {
       },
     });
   },
-  spec: async () => specPanel(await api('/api/spec')),
+  async spec() {
+    const [spec, traces] = await Promise.all([
+      api('/api/spec'),
+      api('/api/traces').catch(() => []),
+    ]);
+    const nodes = (app.project?.nodes ?? []).map((n) => n.name);
+    return [
+      createPipelineBar({
+        enabled: Boolean(app.status.slop),
+        onRun: (msg) => request({ type: 'run_step', ...msg }),
+        nodes,
+        traces,
+      }),
+      createTraceExplorer({
+        traces,
+        loadTrace: (path) => api('/api/trace', { path }),
+      }),
+      ...specPanel(spec),
+    ];
+  },
   async logic() {
     const nodes = [...(app.project?.nodes ?? []).map((n) => n.name), ...(app.project?.bench ? ['bench'] : [])];
     if (!nodes.includes(app.logicNode)) app.logicNode = nodes[0] ?? null;
