@@ -181,6 +181,19 @@ pub fn for_node(
             ));
         }
     }
+    if let Some(action) = taken
+        .iter()
+        .find(|action| scan.duplicate_actions.contains(**action))
+    {
+        return Err(exit::error(
+            exit::Code::NoVerdict,
+            format!(
+                "node `{node}`, action `{action}`: more than one module defines an action named \
+                 `{action}`. The trace names only `{action}`, so replay cannot tell which module \
+                 ran. Replay cannot judge this node"
+            ),
+        ));
+    }
     let runs_beside = |action: &&&str| {
         let picks = scan.picks.get(**action);
         picks.is_some_and(|picks| picks.contains_key(CALLS))
@@ -200,7 +213,16 @@ pub fn for_node(
         let calls = StepCalls::new(&ir, node);
         for (action, inputs) in inputs.iter_mut() {
             let picks = scan.picks.get(action).cloned().unwrap_or_default();
-            compute(&calls, &state_var, action, &picks, trace, inputs);
+            if let Err(why) = compute(&calls, &state_var, action, &picks, trace, inputs)
+                && taken.contains(action.as_str())
+            {
+                return Err(exit::error(
+                    exit::Code::NoVerdict,
+                    format!(
+                        "node `{node}`, action `{action}`: {why}. Replay cannot judge this node"
+                    ),
+                ));
+            }
         }
     }
     let mut unknown = Vec::new();
@@ -403,7 +425,7 @@ fn compute(
     picks: &Picks,
     trace: &Trace,
     inputs: &mut [(String, Source)],
-) {
+) -> std::result::Result<(), String> {
     let steps: Vec<(usize, eval::Got)> = (1..trace.states.len())
         .filter(|&k| trace.action(k) == action)
         .filter(|&k| matches!(power_cut(&trace.states[k - 1], calls.node), Ok(false)))
@@ -419,6 +441,13 @@ fn compute(
             (k, step.input())
         })
         .collect();
+    let other_value = format!("the action sets `{state_var}'` to another value here");
+    if let Some((k, Err(why))) = steps
+        .iter()
+        .find(|(_, got)| matches!(got, Err(w) if w == &other_value))
+    {
+        return Err(format!("step {k}: {why}"));
+    }
     for (path, source) in inputs {
         let (Source::State(_, kind) | Source::Unknown(kind, _)) = &*source else {
             continue;
@@ -438,6 +467,7 @@ fn compute(
             }
         }
     }
+    Ok(())
 }
 
 /// Where one input comes from, in an action whose calls pass `args`.
@@ -903,6 +933,8 @@ enum Bound {
 #[derive(Default)]
 pub(super) struct Scan {
     actions: BTreeMap<String, bool>,
+    /// Actions declared in more than one module.
+    duplicate_actions: BTreeSet<String>,
     /// See [`SystemIr::step_picks`].
     pub(super) picks: BTreeMap<String, Picks>,
     /// For each action that calls the node's `step`: what every call in it
@@ -1398,7 +1430,11 @@ impl SystemIr {
     pub(super) fn scan(&self, node: &str) -> Scan {
         let mut scan = Scan::default();
         let step_calls = StepCalls::new(self, node);
+        let mut seen_actions = BTreeSet::new();
         for (module, name, body) in &self.actions {
+            if !seen_actions.insert(name.clone()) {
+                scan.duplicate_actions.insert(name.clone());
+            }
             let mut found = false;
             let mut calls = Calls::default();
             let mut walk = Walk {
@@ -1846,10 +1882,16 @@ fn record_call(
                     .rev()
                     .find(|(name, _)| name == n)
                     .map_or(Bound::Free, |(_, bound)| *bound);
-                if bound == Bound::Free
-                    && let Some(lit) = ir.pure_val_literal(module, n)
-                {
-                    Arg::Lit(lit)
+                if bound == Bound::Free {
+                    if let Some(lit) = ir.pure_val_literal(module, n) {
+                        Arg::Lit(lit)
+                    } else if ir.resolve(module, n).is_some()
+                        || (!ir.vars.is_empty() && ir.var_modules(module, n) != Some(1))
+                    {
+                        Arg::Expr
+                    } else {
+                        Arg::Name(n.to_string(), Bound::Free)
+                    }
                 } else {
                     Arg::Name(n.to_string(), bound)
                 }
@@ -2092,7 +2134,7 @@ mod tests {
             };
             let mut inputs = [("temp".to_string(), source)];
             let calls = StepCalls::new(&ir, "node");
-            compute(&calls, "n", "tick", &Picks::new(), &trace, &mut inputs);
+            let _ = compute(&calls, "n", "tick", &Picks::new(), &trace, &mut inputs);
             let [(_, source)] = inputs;
             source
         };
@@ -2716,5 +2758,100 @@ mod tests {
                 .unwrap_err();
             assert_eq!(crate::exit::code(&err), crate::exit::Code::NoVerdict);
         }
+    }
+
+    #[test]
+    fn compute_rejects_action_that_does_not_store_step_result_even_with_literal_inputs() {
+        use serde_json::json;
+        let step_call = json!({
+            "kind": "app",
+            "opcode": "H::step",
+            "args": [
+                { "kind": "name", "name": "n" },
+                { "kind": "app", "opcode": "Rec", "args": [
+                    { "kind": "str", "value": "temp" },
+                    { "kind": "int", "value": 42 },
+                ] }
+            ]
+        });
+        // `val r = H::step(n, { temp: 42 }); n' = n` (never stores `r.state`).
+        let tick_body = json!({
+            "kind": "let",
+            "opdef": { "kind": "def", "qualifier": "val", "name": "r", "expr": step_call },
+            "expr": {
+                "kind": "app",
+                "opcode": "assign",
+                "args": [
+                    { "kind": "name", "name": "n" },
+                    { "kind": "name", "name": "n" },
+                ]
+            }
+        });
+        let ir = SystemIr::for_test(
+            &[("H", "heater")],
+            &["n"],
+            vec![("action", "tick", tick_body)],
+        );
+        let calls = StepCalls::new(&ir, "heater");
+        let trace = Trace {
+            source: None,
+            violation: true,
+            states: vec![
+                json!({ "mbt::actionTaken": "init", "n": { "mode": "Off" } })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                json!({ "mbt::actionTaken": "tick", "n": { "mode": "Off" } })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ],
+        };
+        let mut inputs = vec![("temp".to_string(), Source::Const(Val::Int(42)))];
+        let err = compute(&calls, "n", "tick", &Picks::new(), &trace, &mut inputs).unwrap_err();
+        assert!(err.contains("sets `n'` to another value"), "{err}");
+    }
+
+    #[test]
+    fn non_literal_pure_val_in_other_module_does_not_bind_to_system_variable() {
+        use serde_json::json;
+        let mut ir = SystemIr::for_test(&[], &["limit"], vec![]);
+        ir.aliases
+            .insert(("wrap".into(), "N".into()), "node".into());
+        let computed_limit = json!({
+            "kind": "app",
+            "opcode": "iadd",
+            "args": [{ "kind": "int", "value": 1 }, { "kind": "int", "value": 2 }]
+        });
+        ir.own
+            .insert(("wrap".into(), "limit".into()), ir.defs.len());
+        ir.defs.push(Def {
+            module: "wrap".into(),
+            qualifier: "pureval".into(),
+            body: computed_limit,
+        });
+        let input = json!({
+            "kind": "app",
+            "opcode": "Rec",
+            "args": [
+                { "kind": "str", "value": "a" },
+                { "kind": "name", "name": "limit" },
+            ]
+        });
+        let mut calls = Calls::default();
+        record_call(&ir, "wrap", Some(&input), &[], &mut calls);
+        assert_eq!(calls.args.get("a"), Some(&Arg::Expr));
+    }
+
+    #[test]
+    fn duplicate_action_names_across_modules_are_flagged_by_scan() {
+        use serde_json::json;
+        let mut ir = SystemIr::for_test(&[("N", "node")], &["n"], vec![]);
+        let body = json!({ "kind": "bool", "value": true });
+        ir.actions
+            .push(("mod_a".into(), "tick".into(), body.clone()));
+        ir.actions.push(("mod_b".into(), "tick".into(), body));
+        let scan = ir.scan("node");
+        assert!(scan.duplicate_actions.contains("tick"));
     }
 }
