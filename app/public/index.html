@@ -12,10 +12,12 @@
 <header class="top">
   <h1 class="brand"><span>SLOP</span><small>Spec, Logic, Observe, Prove</small></h1>
   <label class="project" id="project-box" hidden>Project <select id="project"></select></label>
+  <button type="button" class="quiet review-pill" id="review-pill" aria-expanded="false" aria-controls="review-drawer">Review</button>
   <button type="button" class="quiet mcp-pill" id="mcp-pill" aria-expanded="false" aria-controls="mcp-drawer">Remote MCP</button>
   <p class="link" id="link" role="status">Connecting</p>
 </header>
 
+<section class="review-drawer" id="review-drawer" aria-label="Interactive review and annotations" hidden></section>
 <section class="mcp-drawer" id="mcp-drawer" aria-label="Remote MCP connection and live activity" hidden></section>
 
 <details class="rail-box" id="rail-box" open>

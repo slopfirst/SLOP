@@ -133,7 +133,7 @@ function serveStatic(root, pathname, res, head) {
 // streams: a map from a path under /api/ to `(req, res) => void` that keeps the response open (SSE).
 // mcp: optional Streamable HTTP handler `(req, res, url) => Promise<void> | void` mounted at `/mcp`.
 // publicHosts: optional extra Host values (e.g. reverse-proxy domain) allowed for remote access.
-export async function startAppServer({ hub, publicDir, api = {}, streams = {}, mcp = null, publicHosts = [], host = '127.0.0.1', port = 5173, token = randomBytes(32).toString('hex'), heartbeatMs = HEARTBEAT_MS }) {
+export async function startAppServer({ hub, publicDir, api = {}, postApi = {}, streams = {}, mcp = null, publicHosts = [], host = '127.0.0.1', port = 5173, token = randomBytes(32).toString('hex'), heartbeatMs = HEARTBEAT_MS }) {
   if (typeof token !== 'string' || token.length < 16) throw new Error('the session token must be a string of at least 16 characters');
   const root = resolve(publicDir);
   let allowedHosts = new Set();
@@ -185,6 +185,11 @@ export async function startAppServer({ hub, publicDir, api = {}, streams = {}, m
       if (!isAllowedOrigin(req.headers.origin)) return send(res, 403, 'forbidden origin\n');
       if (!hasToken(req)) return send(res, 401, 'token required\n');
       return mcp(req, res, url);
+    }
+    if (req.method === 'POST' && Object.hasOwn(postApi, url.pathname)) {
+      if (!isAllowedOrigin(req.headers.origin)) return send(res, 403, 'forbidden origin\n');
+      if (!hasToken(req)) return send(res, 401, 'token required\n');
+      return postApi[url.pathname](req, res, url);
     }
     if (req.method !== 'GET' && !head) return send(res, 405, 'method not allowed\n');
     if (url.pathname === '/' && url.searchParams.has('launch')) return launch(req, res, url.searchParams.get('launch'));

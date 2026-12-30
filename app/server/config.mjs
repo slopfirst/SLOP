@@ -1,7 +1,7 @@
 // Backend configuration: the environment, the projects, the slop binary, the MCP config that runs
 // `slop mcp`, and what the agent gets from plugins/slop/skills/: its tools and its system prompt.
 import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 5173;
@@ -30,14 +30,50 @@ function wholeNumber(env, name, fallback, min, max) {
   return n;
 }
 
-// A project is a folder with a slop.toml. SLOP_PROJECTS lists the folders, relative to the repo and
-// separated by commas. The first one is the default. A browser names a project by its id only.
-function readProjects(root, list) {
+// Parse `--dir <path>` or `--dir=<path>` from CLI arguments so `pnpm --filter app dev -- --dir /path/to/repo`
+// can open any external firmware repository without changing the SLOP repo itself.
+export function parseProjectDirArg(argv = []) {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--dir') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('-')) throw new Error('--dir requires a folder path');
+      return next;
+    }
+    if (arg.startsWith('--dir=')) {
+      const val = arg.slice('--dir='.length);
+      if (!val) throw new Error('--dir requires a folder path');
+      return val;
+    }
+  }
+  return null;
+}
+
+function readExternalDir(raw, cwd) {
+  if (!raw) return null;
+  const dir = resolve(cwd, raw);
+  let st;
+  try {
+    st = statSync(dir);
+  } catch {
+    throw new Error(`SLOP_PROJECT_DIR: "${raw}" does not exist`);
+  }
+  if (!st.isDirectory()) throw new Error(`SLOP_PROJECT_DIR: "${raw}" is not a directory`);
+  return dir;
+}
+
+// A project is a folder with a slop.toml. SLOP_PROJECTS lists the folders, relative to the repo (or
+// SLOP_PROJECT_DIR when set) and separated by commas. The first one is the default.
+function readProjects(root, list, externalDir = null) {
+  const base = externalDir ?? root;
   const projects = [];
   if (!list) list = undefined; // empty means not set
+  if (externalDir && list === undefined) {
+    return [{ id: basename(externalDir) || '.', dir: externalDir }];
+  }
   for (const part of (list ?? '.').split(',').map((s) => s.trim()).filter(Boolean)) {
-    const dir = resolve(root, part);
-    const id = relative(root, dir).split(sep).join('/') || '.';
+    const dir = resolve(base, part);
+    const id = relative(base, dir).split(sep).join('/') || '.';
     if (isAbsolute(id) || id === '..' || id.startsWith('../')) throw new Error(`SLOP_PROJECTS: "${part}" is outside the repo`);
     if (list !== undefined && !existsSync(join(dir, 'slop.toml'))) throw new Error(`SLOP_PROJECTS: "${part}" has no slop.toml`);
     if (projects.some((p) => p.id === id)) throw new Error(`SLOP_PROJECTS: "${part}" is listed twice`);
@@ -47,10 +83,13 @@ function readProjects(root, list) {
   return projects;
 }
 
-export function readConfig({ env = process.env, root }) {
+export function readConfig({ env = process.env, root, argv = [], cwd = process.cwd() }) {
+  const rawDir = parseProjectDirArg(argv) ?? (env.SLOP_PROJECT_DIR || null);
+  const externalDir = readExternalDir(rawDir, cwd);
   return {
     root,
-    projects: readProjects(root, env.SLOP_PROJECTS),
+    projectDir: externalDir,
+    projects: readProjects(root, env.SLOP_PROJECTS, externalDir),
     host: env.HOST || DEFAULT_HOST,
     port: wholeNumber(env, 'PORT', DEFAULT_PORT, 0, 65535),
     agent: env.SLOP_AGENT || 'claude',

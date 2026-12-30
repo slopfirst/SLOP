@@ -11,6 +11,7 @@ import { parseProposals } from './lib/proposals.mjs';
 import { createBenchView } from './ui/bench.js';
 import { checkEntry, createProposalGroup } from './ui/proposals.js';
 import { createMcpDrawer } from './ui/mcp.js';
+import { createReviewDrawer } from './ui/review.js';
 import { createPipelineBar, createTraceExplorer } from './ui/trace.js';
 
 const WIDE = matchMedia('(min-width: 900px)');
@@ -97,7 +98,7 @@ async function refreshStatus() {
     // A question that came while this page was away still waits: the next message answers it.
     for (const p of projects) for (const q of p.questions ?? []) onServer({ type: 'agent', project: p.id, event: { type: 'question', ...q } });
     renderChatState();
-    $('project-box').hidden = projects.length < 2;
+    $('project-box').hidden = projects.length < 2 && !(projects.length === 1 && projects[0].id !== '.');
     $('project').replaceChildren(...projects.map((p) => h('option', { value: p.id, selected: p.id === app.projectId ? true : null }, p.id === '.' ? 'this repo' : p.id)));
     mcpDrawer.setStatus(app.status.mcp);
     if (app.status.demo) setLink('Demo data. No agent, no tool and no board ran.', 'demo');
@@ -111,6 +112,7 @@ async function refreshStatus() {
 function onServer(m) {
   if (m.type === 'bench') return bench.add(m.line);
   if (m.type === 'mcp') return mcpDrawer.onMcpEvent(m);
+  if (m.type === 'review') return (m.project === app.projectId || !m.project) && reviewDrawer.onEvent(m);
   if (m.type === 'error') return addChat('error', m.message);
   if (m.type === 'files' || m.type === 'check') return onApplied(m);
   if (m.type !== 'agent' || !m.event) return;
@@ -218,6 +220,22 @@ const mcpDrawer = createMcpDrawer({
   drawer: $('mcp-drawer'),
   getOrigin: () => location.origin,
   getProjectId: () => app.projectId,
+});
+
+const reviewDrawer = createReviewDrawer({
+  pill: $('review-pill'),
+  drawer: $('review-drawer'),
+  api,
+  request,
+  onOpenTrace: () => {
+    select('spec');
+  },
+  onSendToChat: (text) => {
+    const input = $('chat-input');
+    input.value = text;
+    select('chat');
+    input.focus();
+  },
 });
 
 const LOADERS = {
@@ -450,6 +468,7 @@ async function loadProject({ panel = true } = {}) {
     const failed = app.loadError !== null;
     Object.assign(app, { project, disk, loadError: null });
     chatOf().spec = project?.spec ?? null;
+    reviewDrawer.load();
     renderRail();
     if (panel || failed) await renderPanel();
   } catch (err) {
@@ -470,6 +489,7 @@ async function start() {
     app.projectId = ev.target.value;
     Object.assign(app, { project: null, disk: null, loadError: null, logicNode: null });
     mcpDrawer.refresh();
+    reviewDrawer.reset();
     renderChatState();
     renderRail();
     $('panel-body').replaceChildren(h('p', { class: 'empty' }, 'Loading.'));
