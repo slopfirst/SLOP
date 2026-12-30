@@ -18,9 +18,10 @@ import { createReportApi } from './report.mjs';
 import { createRemoteMcpService } from './mcp.mjs';
 import { createTraceApi } from './traces.mjs';
 import { createRunnerService } from './runner.mjs';
+import { createReviewService } from './review.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const cfg = readConfig({ env: process.env, root });
+const cfg = readConfig({ env: process.env, root, argv: process.argv.slice(2), cwd: process.cwd() });
 
 const hub = createHub();
 const work = mkdtempSync(join(tmpdir(), 'slop-app-'));
@@ -74,19 +75,22 @@ const runner = createRunnerService({
   slopBin,
   busy: (id) => pool?.busy(id) ?? false,
 });
+// Plannotator-style interactive review service for specs, invariants, and counterexample traces.
+const review = createReviewService({ hub, projects: cfg.projects });
 // The bench: the one serial port the backend opens (SLOP_BENCH_PORT). Opening it resets the bench.
 const bench = createBenchService({ hub, path: cfg.benchPort, open: openBenchSerial, ackTimeoutMs: cfg.benchAckTimeoutMs });
 await bench.start();
 
 let app;
 try {
-  app = await startAppServer({ hub, publicDir: cfg.publicDir, api: { ...createProjectApi({ projects: cfg.projects }), ...createFlashApi({ projects: cfg.projects }), ...createReportApi({ projects: cfg.projects }), ...createTraceApi({ projects: cfg.projects }), ...apply.api }, streams: { '/api/bench/stream': bench.stream }, mcp: mcp.handler, publicHosts: cfg.publicHosts, host: cfg.host, port: cfg.port, token: cfg.token });
+  app = await startAppServer({ hub, publicDir: cfg.publicDir, api: { ...createProjectApi({ projects: cfg.projects }), ...createFlashApi({ projects: cfg.projects }), ...createReportApi({ projects: cfg.projects }), ...createTraceApi({ projects: cfg.projects }), ...apply.api, ...review.api }, postApi: { ...review.postApi }, streams: { '/api/bench/stream': bench.stream }, mcp: mcp.handler, publicHosts: cfg.publicHosts, host: cfg.host, port: cfg.port, token: cfg.token });
 } catch (err) {
   const why = err.code === 'EADDRINUSE' ? `port ${cfg.port} is in use: stop the other program, or set PORT` : err.message;
   console.error(`could not start the SLOP app: ${why}`);
   process.exit(1);
 }
 console.log(`SLOP app on ${app.url}`);
+if (cfg.projectDir) console.log(`Project directory: ${cfg.projectDir}`);
 console.log(`Remote MCP (Streamable HTTP) on ${app.url}mcp`);
 console.log(`Open this link once: ${app.launchUrl()}`);
 
@@ -112,6 +116,7 @@ async function shutdown(code) {
   await pool?.close();
   await mcp.close();
   await runner.close();
+  review.close();
   await apply.close();
   await bench.close();
   await app.close();

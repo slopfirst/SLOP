@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_HOST, DEFAULT_PORT, TURN_TIMEOUT_MS, allowedTools, findSlopBin, mcpConfig, readConfig, systemPrompt } from '../server/config.mjs';
+import { DEFAULT_HOST, DEFAULT_PORT, TURN_TIMEOUT_MS, allowedTools, findSlopBin, mcpConfig, parseProjectDirArg, readConfig, systemPrompt } from '../server/config.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const EXE = process.platform === 'win32' ? 'slop.exe' : 'slop';
@@ -100,4 +100,31 @@ test('mcpConfig runs the built slop on the project manifest, as an arg array', (
     // SLOP_ASK=chat: slop mcp sends an ask_user question to the chat of the page.
     mcpServers: { slop: { type: 'stdio', command: '/bin/slop', args: ['--config', join('/r', 'slop.toml'), 'mcp'], env: { SLOP_ASK: 'chat' } } },
   });
+});
+
+test('SLOP_PROJECT_DIR and --dir open an external firmware repository', (t) => {
+  const root = tempRoot(t);
+  const ext = tempRoot(t);
+  const file = join(ext, 'not-a-dir.txt');
+  writeFileSync(file, 'hi');
+
+  assert.equal(parseProjectDirArg(['--dir', ext]), ext);
+  assert.equal(parseProjectDirArg([`--dir=${ext}`]), ext);
+  assert.equal(parseProjectDirArg([]), null);
+  assert.throws(() => parseProjectDirArg(['--dir']), /--dir requires a folder path/);
+  assert.throws(() => parseProjectDirArg(['--dir=']), /--dir requires a folder path/);
+
+  const fromEnv = readConfig({ env: { SLOP_PROJECT_DIR: ext }, root });
+  assert.equal(fromEnv.projectDir, ext);
+  assert.equal(fromEnv.projects.length, 1);
+  assert.equal(fromEnv.projects[0].dir, ext);
+  assert.ok(fromEnv.projects[0].id.startsWith('slop-app-cfg-'));
+  assert.equal(fromEnv.publicDir, join(root, 'app/public'));
+
+  const fromArg = readConfig({ env: {}, root, argv: ['--dir', ext] });
+  assert.equal(fromArg.projectDir, ext);
+  assert.equal(fromArg.projects[0].dir, ext);
+
+  assert.throws(() => readConfig({ env: { SLOP_PROJECT_DIR: join(ext, 'missing') }, root }), /does not exist/);
+  assert.throws(() => readConfig({ env: { SLOP_PROJECT_DIR: file }, root }), /is not a directory/);
 });
