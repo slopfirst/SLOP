@@ -57,10 +57,10 @@ A missing command or stub exits non-zero with `not implemented yet`.
 ## Agent files
 
 - `AGENTS.md` is the only instruction file. Edit this file.
-- `CLAUDE.md` is a symlink to `AGENTS.md`, for tools that read that name.
+- Never add a `CLAUDE.md` or a `CLAUDE.local.md`. Claude Code 2.1.277 or later reads `AGENTS.md` by itself, and stops reading it when one of those exists.
 - Skills for agents that work on this repo live in `.agents/skills/<name>/SKILL.md`.
 - `.claude/skills` is a symlink to `../.agents/skills`. For another tool that needs its own path, add a symlink the same way.
-- On Windows, clone inside WSL. Or turn on Developer Mode and run `git config --global core.symlinks true` before you clone. Without it, git writes each link as a text file and no agent loads this file.
+- On Windows, clone inside WSL. Or turn on Developer Mode and run `git config --global core.symlinks true` before you clone. Without it, git writes each link as a text file and no agent finds the skills.
 - Never copy a skill into a tool folder. Always link.
 - `plugins/slop/skills/` is a different thing. It holds skills and data for the SLOP plugin and the agents that the SLOP app runs. Do not mix the two folders.
 - A skill is a folder with a `SKILL.md`. The file starts with `name` and `description` front matter.
@@ -87,7 +87,6 @@ Cargo.toml             Rust workspace with cli/ only. Firmware crates stay outsi
 package.json           pnpm workspace root (with pnpm-workspace.yaml): Quint and app.
 .agents/skills/        Skills for agents that work on this repo. Source of truth.
 .claude/skills         Symlink to .agents/skills.
-CLAUDE.md              Symlink to AGENTS.md.
 .github/workflows/     GitHub Actions CI workflow (`ci.yml`).
 .githooks/             Fast local pre-commit and pre-push checks.
 app/                   Web app (chat, diagrams, code view, live log, devices) and its backend.
